@@ -7,7 +7,59 @@ is marked by a version number, by the date the change reached the main branch, a
 by the short commit hash. The hash arrives one entry late, because a commit cannot
 know its own.
 
-## 1.04 — 2026-12-06
+## 1.05 — 2026-12-18
+
+### Fixed
+
+- **256 KB cards made here work with `UPDATE.COM`.** A 256 KB card created in the card
+  panel stopped the Portfolio the first time it was used with `UPDATE.COM` loaded:
+  `UPDATE.COM` printed `Set:01 Got:F6` and the machine hung. After every access to a card
+  larger than 128 KB, `UPDATE.COM` checks that each page carries its own number, which
+  the ROM's `FORMAT` writes at the start of every page after the first. The panel left
+  that sector blank. It now writes the number, and adds it to 256 KB cards made by
+  earlier versions as soon as the page loads them. That sector never holds data.
+- **The card panel reads and writes 256 KB cards the way a Portfolio with `UPDATE.COM`
+  does.** DIP-DOS lays out the second half of a 256 KB card in one of two ways. Without
+  `UPDATE.COM`, its own driver and the BIOS count the card's geometry differently:
+  the last sector of the first half, `1FE00h`, is never used, and of the 256 000 bytes
+  `CHKDSK` reports only 255 488 can be reached. `UPDATE.COM` corrects the arithmetic, and
+  all 256 000 bytes are used. Past the middle of the card the two layouts are one sector
+  apart. The panel knew only the first, so a file past the middle of a card written with
+  `UPDATE.COM` downloaded with its data 512 bytes out of place. In the same way, a file
+  added from the panel read wrong on a Portfolio running `UPDATE.COM`. The emulated
+  Portfolio was right all along: it runs the ROM, and `UPDATE.COM`, as they are. Thanks
+  to x86vet, who reported the misplaced sector and pointed to `UPDATE.COM`.
+- **Sound comes back after the computer has slept.** On a Mac, in Safari and in Chrome,
+  closing the lid could leave the emulator silent, and switching sound off and on in the
+  settings did not help; only reloading the page did. After sleep the browser can leave
+  the page's audio stopped, running with a clock that no longer moves, or running
+  normally by every sign while nothing reaches the speaker, and the emulator kept
+  playing through it. It now notices that the computer has slept and starts the audio
+  afresh, at once or, where the browser wants a gesture first, at the next key press or
+  click. Switching sound off and on in the settings always starts it afresh as well.
+  Thanks to szymonu, who reported it and tested the fix, and to Marek Pająk, who tested
+  it on a Mac as well.
+
+### Added
+
+- **A Card written with UPDATE.COM box** under every 256 KB card in the card panel,
+  for both slots. It tells the panel which of the two layouts the card is in.
+  - A new card starts with it clear.
+  - A card image loaded from a file sets it from what is on the card, wherever that
+    gives the answer. A note under the box says what the card looks like.
+  - The setting is kept with the card, in the browser and in saved states.
+  - When the emulated Portfolio has `UPDATE.COM` loaded and the box is clear, or the
+    other way round, the card panel and the status bar say so.
+
+### Note for users
+
+- Cards stored before 1.05 come back with the box clear, which is how the panel read
+  them until now. If yours was written on a Portfolio that loads `UPDATE.COM`, tick
+  the box; the note under it tells which layout the card looks to be in. Changing the
+  box moves nothing on the card, only the way the panel reads it.
+- The project does not ship `UPDATE.COM`.
+
+## 1.04 — 2026-12-06 — `03d2c78`
 
 ### Added
 

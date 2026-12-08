@@ -93,6 +93,12 @@ let hpc104bRam = null;
 let cardGenA = -1;
 let cardGenB = -1;
 
+// Whether something resident has taken over INT 13h - on a Portfolio, in practice,
+// UPDATE.COM. With it a 256 KB card is laid out differently (js/ui/fat12.js), so
+// the host is told whenever this changes and can compare it with the cards.
+// null until the first look.
+let int13Hooked = null;
+
 // The HPC-101 does double duty: a printer when the ROM drives its PPI outward,
 // and the file-transfer link when it drives it inward. One device, one cable.
 let link = null;
@@ -214,8 +220,8 @@ function bootMachine(roms, opts) {
 
   // A card restored at boot counts as insertion zero, which is where the host
   // starts its own counter - otherwise the first flush would look stale.
-  if (opts.card) { machine.insertCardA(opts.card, opts.cardWritable !== false); cardGenA = 0; }
-  if (opts.cardB && expansion) { expansion.insertCard(opts.cardB, opts.cardBWritable !== false); cardGenB = 0; }
+  if (opts.card) { machine.insertCardA(opts.card, opts.cardWritable !== false, opts.cardUpdate); cardGenA = 0; }
+  if (opts.cardB && expansion) { expansion.insertCard(opts.cardB, opts.cardBWritable !== false, opts.cardBUpdate); cardGenB = 0; }
 
   applyLcdTiming(machine);
 
@@ -336,9 +342,25 @@ function runSlice(ms) {
   cycleDebt = budget;   // negative: we overshot, pay it back next slice
 }
 
+/**
+ * Looks at the INT 13h vector. The ROM's handler is at E000:0B20; a program that
+ * hooks the vector leaves its own address there, in RAM. A vector still zero is
+ * a machine that has not got that far into its boot.
+ */
+function watchInt13() {
+  const off = machine.read8(0x4C) | (machine.read8(0x4D) << 8);
+  const seg = machine.read8(0x4E) | (machine.read8(0x4F) << 8);
+  const linear = (seg << 4) + off;
+  const hooked = linear !== 0 && linear < 0xA0000;
+  if (hooked === int13Hooked) return;
+  int13Hooked = hooked;
+  post('int13', { hooked, vector: `${seg.toString(16).toUpperCase().padStart(4, '0')}:${off.toString(16).toUpperCase().padStart(4, '0')}` });
+}
+
 /** One frame to the host, whatever the machine is doing. */
 function postFrame() {
   if (!machine) return;
+  watchInt13();
   if (machine.poweredOff || machine.offService) frameBuf.fill(0);
   else machine.lcd.render(frameBuf);
   post('frame', { pixels: frameBuf, contrast: machine.contrast });
@@ -493,7 +515,7 @@ function applySnapshot(s, gens = {}) {
   // only - so nothing the old machine still had in flight lands on them.
   cardGenA = machine.cardA ? gens.a | 0 : -1;
   cardGenB = expansion && expansion.cardB ? gens.b | 0 : -1;
-  const card = (c) => (c ? { data: c.data.slice(), writable: !!c.writable } : null);
+  const card = (c) => (c ? { data: c.data.slice(), writable: !!c.writable, update: !!c.update } : null);
 
   machine.lcd.render(frameBuf);
   post('frame', { pixels: frameBuf, contrast: machine.contrast });
@@ -646,6 +668,7 @@ self.onmessage = (e) => {
         nvram: msg.nvram ? new Uint8Array(msg.nvram) : null,
         card: msg.card ? new Uint8Array(msg.card) : null,
         cardWritable: msg.cardWritable,
+        cardUpdate: !!msg.cardUpdate,
         peripheral: msg.peripheral || 'none',
         hpc104: !!msg.hpc104,
         hpc104Ram: msg.hpc104Ram ? new Uint8Array(msg.hpc104Ram) : null,
@@ -653,6 +676,7 @@ self.onmessage = (e) => {
         hpc104bRam: msg.hpc104bRam ? new Uint8Array(msg.hpc104bRam) : null,
         cardB: msg.cardB ? new Uint8Array(msg.cardB) : null,
         cardBWritable: msg.cardBWritable,
+        cardBUpdate: !!msg.cardBUpdate,
       });
       post('ready', { width: SCREEN_W, height: SCREEN_H });
       start();
@@ -703,7 +727,7 @@ self.onmessage = (e) => {
 
     case 'insertCard':
       if (machine) {
-        machine.insertCardA(new Uint8Array(msg.data), !!msg.writable);
+        machine.insertCardA(new Uint8Array(msg.data), !!msg.writable, !!msg.update);
         cardGenA = msg.gen | 0;
       }
       break;
@@ -741,7 +765,7 @@ self.onmessage = (e) => {
 
     case 'insertCardB':
       if (expansion) {
-        expansion.insertCard(new Uint8Array(msg.data), !!msg.writable);
+        expansion.insertCard(new Uint8Array(msg.data), !!msg.writable, !!msg.update);
         cardGenB = msg.gen | 0;
       }
       break;
@@ -750,6 +774,14 @@ self.onmessage = (e) => {
       if (expansion) expansion.ejectCard();
       cardGenB = -1;
       break;
+
+    // The host changed its mind about a card's layout. Only the note moves; the
+    // card stays in, page register and all.
+    case 'setCardLayout': {
+      const c = msg.slot === 'B' ? expansion && expansion.cardB : machine && machine.cardA;
+      if (c) c.update = !!msg.update;
+      break;
+    }
 
     case 'serialRecv':
       if (serial) serial.receive(new Uint8Array(msg.data));

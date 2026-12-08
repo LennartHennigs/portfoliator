@@ -52,7 +52,7 @@ export class HPC104 {
     this.ramDirty = false;
     this.hasSlot = opts.slot !== false;
 
-    this.cardB = null;         // { data, writable, dirty }
+    this.cardB = null;         // { data, writable, dirty, page, update }
     this.ncc1Out = false;
     this.next = null;          // board stacked behind this one
     this.onEint = () => {};
@@ -160,8 +160,8 @@ export class HPC104 {
 
   // ---- host side ----------------------------------------------------------
 
-  insertCard(data, writable) {
-    if (this.hasSlot) this.cardB = { data, writable, dirty: false, page: 0 };
+  insertCard(data, writable, update = false) {
+    if (this.hasSlot) this.cardB = { data, writable, dirty: false, page: 0, update: !!update };
   }
   ejectCard() { this.cardB = null; }
 

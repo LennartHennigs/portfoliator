@@ -62,16 +62,18 @@ export function intoBytes(dst, src) {
  * The page register belongs here as much as the data does: a card larger than
  * the 128 KB window is halfway through a page whenever the ROM is reading
  * across the boundary, and a restore that reset it to zero would hand DIP-DOS
- * the wrong half of the volume.
+ * the wrong half of the volume. `update` says which of DIP-DOS's two layouts a
+ * paged card is in (js/ui/fat12.js); states from before 1.05 lack it and load as
+ * the rom layout, which is what the page assumed until then.
  */
 export function takeCard(card) {
   if (!card) return null;
   return { data: copyBytes(card.data), writable: !!card.writable,
-           dirty: !!card.dirty, page: card.page | 0 };
+           dirty: !!card.dirty, page: card.page | 0, update: !!card.update };
 }
 
 export function putCard(s) {
   if (!s) return null;
   return { data: copyBytes(s.data), writable: !!s.writable,
-           dirty: !!s.dirty, page: s.page | 0 };
+           dirty: !!s.dirty, page: s.page | 0, update: !!s.update };
 }

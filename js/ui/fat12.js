@@ -11,7 +11,9 @@
 //
 // The last row is the odd one out twice over: it is the only size that does not
 // fit the 128 KB card window and has to be paged, and the only one whose volume
-// is not laid out flat - see sectorOffset() below.
+// is not laid out flat - in one of two ways, depending on whether UPDATE.COM was
+// resident when it was written. See sectorOffset() below; the functions that
+// read or change a card take { update } as their last argument for that.
 //
 // Everything else is ordinary FAT12: one FAT, one sector per cluster, media
 // descriptor 0xFF, OEM name "DIP 2.0". The layouts here were captured from
@@ -37,30 +39,69 @@ const SUPPORTED = {
 
 export const CARD_SIZES = [32768, 65536, 131072, 262144];
 
-// A card larger than the 128 KB window in the CPU map is paged, and DIP-DOS does
-// not lay its volume out flat across those pages. Measured against the ROM's own
-// writing: a file whose directory entry gives cluster 386 - sector 395 by the
-// BPB - has its data at sector 397, one kilobyte further into the card.
+// A card larger than the 128 KB window in the CPU map is paged: the page number
+// written to offset 0Ah of the window picks which 128 KB is on show, and on every
+// page after the first that byte falls in the first sector, which therefore never
+// holds data. Where the volume's sectors land on those pages depends on whether
+// UPDATE.COM is resident, because the ROM is of two minds about it.
 //
-// A kilobyte is two sectors, and where those two sit was read back from the ROM
-// itself, by watching which window addresses it drives while reading a file that
-// runs across the boundary. On a 256 KB card it reads volume sector 254 from
-// page 0 at 1FC00h and then goes straight to page 1 at 200h - so the pair left
-// out is the LAST sector of a page together with the first of the next, not the
-// first two of the next. The difference is a single sector, and it only shows on
-// a file long enough to occupy it: everything before and after still lines up,
-// which is why getting it wrong corrupts exactly 512 bytes in the middle of one
-// file and nothing else.
+// The BIOS (INT 13h, E000:0E82) puts 256 sectors on page 0 and 255 on each page
+// after it, from the second sector on. It reaches a sector through a cylinder,
+// head and sector number, and works out its cylinders by rounding up: 511
+// sectors over 2 heads of 8 is 32 cylinders, 256 sectors to a head (E000:0DEA).
+// DIP-DOS's own driver turns a volume sector into those three numbers with 511 / 2
+// rounded down, 255 to a head (FF00:03E4). Volume sector 255 thus goes out as
+// head 1, cylinder 0, sector 1, which the BIOS takes for its sector 256: page 1
+// at 200h. Page 0's last sector, 1FE00h, is never used, and volume sector 510
+// comes out as head 2, which the BIOS refuses. That is the "rom" layout, the one
+// a Portfolio without UPDATE.COM writes; measured on the emulated machine, sector
+// by sector, through both INT 25h and INT 13h.
+//
+// UPDATE.COM (1.10) hooks INT 13h and redoes the arithmetic the BIOS's way, so
+// volume sector N is the BIOS's sector N: 255 lands at 1FE00h and 510 at the end
+// of page 1. That is the "update" layout, the one the BIOS was written for.
+//
+// The two agree up to sector 254 and differ by one sector from 255 on, so a card
+// written one way reads shifted the other way. Nothing in the image says which
+// way it was written; detectLayout() makes an educated guess.
 const CARD_PAGE = 0x20000;
-const PAGE_GAP = 1024;
+const ROM_LAYOUT_GAP = 1024;
 
 /** Where a volume sector physically sits in the image. */
 function sectorOffset(bpb, sector) {
   const flat = sector * bpb.sectorSize;
-  // The gap opens before the sector that ends on the page boundary, hence the
-  // sector size added in before the division.
-  return flat + bpb.pageGap * Math.floor((flat + bpb.sectorSize) / CARD_PAGE);
+  if (!bpb.paged) return flat;
+  if (bpb.update) {
+    const first = CARD_PAGE / bpb.sectorSize;         // sectors on page 0
+    if (sector < first) return flat;
+    const rest = sector - first, perPage = first - 1;
+    return (1 + Math.floor(rest / perPage)) * CARD_PAGE + (rest % perPage + 1) * bpb.sectorSize;
+  }
+  // The rom layout leaves out the last sector of page 0 and the first of page 1,
+  // hence the sector size added in before the division.
+  return flat + ROM_LAYOUT_GAP * Math.floor((flat + bpb.sectorSize) / CARD_PAGE);
 }
+
+/**
+ * The page header the ROM's FORMAT leaves at the start of every page after the
+ * first. It comes from the BIOS's card-size probe (E000:1361), which writes "DM"
+ * at offset 0 of each page and "P" with the page number at 7Ch-7Dh, then looks
+ * for that number on page 0 to find where the card wraps. Plain DIP-DOS never
+ * reads it again, but UPDATE.COM does after every access to a paged card: it
+ * compares byte 7Dh with the page the BIOS selected and, if they differ, prints
+ * "Set:xx Got:yy" and stops the machine. The sector is the one with the page
+ * register in it, outside the volume in either layout.
+ */
+function writePageHeader(image, page) {
+  const base = page * CARD_PAGE;
+  image.fill(0, base, base + 512);
+  image[base] = 0x44;                  // "D"
+  image[base + 1] = 0x4D;              // "M"
+  image[base + 0x7C] = 0x50;           // "P"
+  image[base + 0x7D] = page;
+}
+
+const pageCount = (image) => Math.ceil(image.byteLength / CARD_PAGE);
 
 const ATTR_VOLUME = 0x08;
 const ATTR_DIRECTORY = 0x10;
@@ -75,7 +116,14 @@ function decodeBase64(b64) {
 
 // ---- geometry -------------------------------------------------------------
 
-export function readBPB(image) {
+/**
+ * The volume's geometry.
+ *
+ * @param {object} [opts]
+ * @param {boolean} [opts.update] a paged card written with UPDATE.COM resident
+ *   (see sectorOffset); ignored for cards that fit the window
+ */
+export function readBPB(image, opts = {}) {
   const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
   const sectorSize = dv.getUint16(11, true);
   const sectorsPerCluster = image[13];
@@ -97,22 +145,23 @@ export function readBPB(image) {
   const dataSectors = totalSectors - dataStartSector;
 
   // The reserved area, the FAT and the root all live in the first page, so only
-  // the data area feels the gap - but it decides how many clusters really fit.
-  const pageGap = image.byteLength > CARD_PAGE ? PAGE_GAP : 0;
+  // the data area feels the layout - but it decides how many clusters really fit.
+  const paged = image.byteLength > CARD_PAGE;
   const bpb = {
     sectorSize, sectorsPerCluster, reservedSectors, numFATs, rootEntries,
     totalSectors, fatSectors, rootSectors, fatStart, rootStart, dataStart,
-    dataStartSector, pageGap,
+    dataStartSector, paged, update: paged && !!opts.update,
     clusterSize: sectorSize * sectorsPerCluster,
   };
 
   let clusterCount = Math.floor(dataSectors / sectorsPerCluster);
-  // A cluster the gap pushes past the end of the card is one the machine could
-  // never reach; DIP's own BPB counts one such cluster on a 256 KB card.
-  while (clusterCount > 0 &&
-         sectorOffset(bpb, dataStartSector + clusterCount * sectorsPerCluster) > image.byteLength) {
-    clusterCount--;
-  }
+  // A cluster whose last sector would land past the end of the card is one the
+  // machine can never reach. DIP's own BPB counts one such cluster on a 256 KB
+  // card in the rom layout: its sector, 510, is the one DIP-DOS sends out as
+  // head 2. In the update layout all 500 fit.
+  const fits = (n) => sectorOffset(bpb, dataStartSector + n * sectorsPerCluster - 1) + sectorSize
+                      <= image.byteLength;
+  while (clusterCount > 0 && !fits(clusterCount)) clusterCount--;
 
   bpb.clusterCount = clusterCount;
   bpb.maxCluster = clusterCount + 1;   // clusters are numbered from 2
@@ -160,7 +209,64 @@ export function formatCard(sizeBytes) {
   const rootSectors = Math.ceil((rootEntries * 32) / sectorSize);
   image.fill(0xF6, (1 + fatSectors + rootSectors) * sectorSize);
 
+  for (let page = 1; page < pageCount(image); page++) writePageHeader(image, page);
+
   return image;
+}
+
+/**
+ * Puts the page headers on a paged card that lacks them, which is every 256 KB
+ * card this page formatted before 1.05: those left the page-register sector
+ * filled with F6h like the rest of the data area. Only a sector in exactly that
+ * state is touched, so a ROM image or a card formatted elsewhere stays as it is.
+ *
+ * @returns {boolean} true when the image was changed
+ */
+export function ensurePageHeaders(image) {
+  if (image.byteLength <= CARD_PAGE) return false;
+  try {
+    if (readBPB(image).sectorSize !== 512) return false;
+  } catch {
+    return false;
+  }
+  let changed = false;
+  for (let page = 1; page < pageCount(image); page++) {
+    const base = page * CARD_PAGE;
+    if (image.subarray(base, base + 512).every((v) => v === 0xF6)) {
+      writePageHeader(image, page);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * Which layout a paged card was written in, as far as the image tells:
+ * 'update', 'rom', or null when nothing on it depends on the difference yet.
+ *
+ * The two layouts part at volume sector 255, and the sector they disagree about
+ * is page 0's last, 1FE00h. Only the update layout ever writes it; FORMAT leaves
+ * it at F6h, and in the rom layout nothing touches it again. So data there means
+ * update, and F6h there with a cluster in use from sector 255 on means rom - in
+ * the update layout DOS would have filled 1FE00h first. A file that happens to
+ * hold 512 bytes of F6h right there would fool it, which is why the page lets the
+ * user overrule the guess.
+ */
+export function detectLayout(image) {
+  if (image.byteLength <= CARD_PAGE) return null;
+  let bpb;
+  try {
+    bpb = readBPB(image, { update: true });     // the larger cluster count, so every cluster is scanned
+  } catch {
+    return null;
+  }
+  const gap = CARD_PAGE - bpb.sectorSize;
+  if (!image.subarray(gap, CARD_PAGE).every((v) => v === 0xF6)) return 'update';
+
+  const parting = CARD_PAGE / bpb.sectorSize - 1;     // volume sector 255
+  const from = Math.max(2, Math.floor((parting - bpb.dataStartSector) / bpb.sectorsPerCluster) + 2);
+  for (let c = from; c <= bpb.maxCluster; c++) if (getFAT(image, bpb, c) !== 0) return 'rom';
+  return null;
 }
 
 // ---- FAT access -----------------------------------------------------------
@@ -191,13 +297,13 @@ function freeClusters(image, bpb) {
   return free;
 }
 
-export function freeSpace(image) {
-  const bpb = readBPB(image);
+export function freeSpace(image, opts) {
+  const bpb = readBPB(image, opts);
   return freeClusters(image, bpb).length * bpb.clusterSize;
 }
 
-export function totalSpace(image) {
-  const bpb = readBPB(image);
+export function totalSpace(image, opts) {
+  const bpb = readBPB(image, opts);
   return bpb.clusterCount * bpb.clusterSize;
 }
 
@@ -292,8 +398,8 @@ function findIn(image, bpb, cluster, shortName) {
   return -1;
 }
 
-export function listFiles(image, path = '') {
-  const bpb = readBPB(image);
+export function listFiles(image, path = '', opts) {
+  const bpb = readBPB(image, opts);
   const cluster = resolveDir(image, bpb, path);
   if (cluster === -1) return [];
   const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
@@ -326,8 +432,8 @@ export function listFiles(image, path = '') {
 }
 
 /** True when the path names a directory that exists on the card. */
-export function dirExists(image, path) {
-  return resolveDir(image, readBPB(image), path) !== -1;
+export function dirExists(image, path, opts) {
+  return resolveDir(image, readBPB(image, opts), path) !== -1;
 }
 
 /**
@@ -393,8 +499,8 @@ export function unpackDate(date, time) {
 
 // ---- file operations ------------------------------------------------------
 
-export function deleteFile(image, filename, path = '') {
-  const bpb = readBPB(image);
+export function deleteFile(image, filename, path = '', opts) {
+  const bpb = readBPB(image, opts);
   const cluster = resolveDir(image, bpb, path);
   if (cluster === -1) return false;
   const off = findIn(image, bpb, cluster, toShortName(filename));
@@ -406,8 +512,8 @@ export function deleteFile(image, filename, path = '') {
   return true;
 }
 
-export function addFile(image, filename, data, mtime, path = '') {
-  const bpb = readBPB(image);
+export function addFile(image, filename, data, mtime, path = '', opts) {
+  const bpb = readBPB(image, opts);
   const dir = needDir(image, bpb, path);
   const shortName = toShortName(filename);
 
@@ -428,7 +534,7 @@ export function addFile(image, filename, data, mtime, path = '') {
       t('Za mało miejsca na "{0}": potrzeba {1} klastrów, wolnych {2}.', formatName(shortName), needed, Math.max(0, available)));
   }
 
-  if (existing >= 0) deleteFile(image, filename, path);
+  if (existing >= 0) deleteFile(image, filename, path, opts);
   // The entry first: a subdirectory that has to grow for it takes a cluster,
   // and that cluster must not be one the data is about to be written into.
   const off = freeSlot(image, bpb, dir);
@@ -465,8 +571,8 @@ function hasFreeSlot(image, bpb, cluster) {
  *
  * @returns {string} the 8.3 name it got
  */
-export function makeDir(image, name, path = '', mtime) {
-  const bpb = readBPB(image);
+export function makeDir(image, name, path = '', mtime, opts) {
+  const bpb = readBPB(image, opts);
   const parent = needDir(image, bpb, path);
   const wanted = String(name || '').trim();
   if (!/[^.]/.test(wanted)) throw new Error(t('Podaj nazwę katalogu.'));
@@ -501,8 +607,8 @@ export function makeDir(image, name, path = '', mtime) {
  *
  * @returns {boolean} false when there was no such directory
  */
-export function deleteDir(image, name, path = '') {
-  const bpb = readBPB(image);
+export function deleteDir(image, name, path = '', opts) {
+  const bpb = readBPB(image, opts);
   const parent = resolveDir(image, bpb, path);
   if (parent === -1) return false;
   const off = findIn(image, bpb, parent, toShortName(name));
@@ -527,11 +633,11 @@ export function deleteDir(image, name, path = '') {
 }
 
 /** How many files and directories a subdirectory holds, all the way down. */
-export function countTree(image, name, path = '') {
+export function countTree(image, name, path = '', opts) {
   let files = 0, dirs = 0;
   const walk = (p, depth) => {
     if (depth > 32) return;
-    for (const e of listFiles(image, p.join('\\'))) {
+    for (const e of listFiles(image, p.join('\\'), opts)) {
       if (e.isVolume) continue;
       if (e.isDirectory) { dirs++; walk(p.concat(e.name), depth + 1); } else files++;
     }
@@ -550,8 +656,8 @@ export function countTree(image, name, path = '') {
  *
  * @returns {Uint8Array|null} the file, or null if any part of the path is missing
  */
-export function readPath(image, path) {
-  const bpb = readBPB(image);
+export function readPath(image, path, opts) {
+  const bpb = readBPB(image, opts);
   const parts = path.split(/[\\/]+/).filter(Boolean);
   if (!parts.length) return null;
 
@@ -618,8 +724,8 @@ function readChain(image, bpb, cluster, size) {
   return out;
 }
 
-export function readFile(image, filename, path = '') {
-  const bpb = readBPB(image);
+export function readFile(image, filename, path = '', opts) {
+  const bpb = readBPB(image, opts);
   const cluster = resolveDir(image, bpb, path);
   if (cluster === -1) return null;
   const off = findIn(image, bpb, cluster, toShortName(filename));

@@ -6,7 +6,59 @@ Format według [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/). Wpis oz
 numer wersji, data trafienia zmiany do gałęzi głównej oraz skrócony identyfikator
 commita. Hash pojawia się z jednym wpisem opóźnienia, bo commit nie zna własnego.
 
-## 1.04 — 2026-12-06
+## 1.05 — 2026-12-18
+
+### Poprawione
+
+- **Karty 256 KB zrobione tutaj działają z `UPDATE.COM`.** Karta 256 KB utworzona
+  w panelu karty zatrzymywała Portfolio przy pierwszym użyciu z załadowanym
+  `UPDATE.COM`: `UPDATE.COM` wypisywał `Set:01 Got:F6` i maszyna stawała. Po każdym
+  dostępie do karty większej niż 128 KB `UPDATE.COM` sprawdza, czy każda strona nosi
+  swój numer, który `FORMAT` z ROM-u zapisuje na początku każdej strony poza pierwszą.
+  Panel zostawiał ten sektor pusty. Teraz zapisuje numer, a kartom 256 KB z wcześniejszych
+  wersji dopisuje go, gdy tylko strona je wczyta. Ten sektor nigdy nie trzyma danych.
+- **Panel karty czyta i zapisuje karty 256 KB tak, jak Portfolio z `UPDATE.COM`.**
+  DIP-DOS rozkłada drugą połowę karty 256 KB na dwa sposoby. Bez `UPDATE.COM` jego
+  własny sterownik i BIOS różnie liczą geometrię karty: ostatni sektor pierwszej połowy,
+  `1FE00h`, nie jest używany nigdy, a z 256 000 bajtów, które podaje `CHKDSK`, dostępne
+  jest tylko 255 488. `UPDATE.COM` poprawia tę arytmetykę i używa wszystkich
+  256 000 bajtów. Od połowy karty oba układy różnią się o jeden sektor. Panel znał tylko
+  pierwszy, więc plik z drugiej połowy karty zapisanej z `UPDATE.COM` pobierał się
+  z danymi przesuniętymi o 512 bajtów. Tak samo plik dodany z panelu czytał się źle na
+  Portfolio z `UPDATE.COM`. Emulowane Portfolio przez cały czas działało dobrze:
+  wykonuje ROM i `UPDATE.COM` takimi, jakie są. Dziękujemy x86vet, który zgłosił
+  przesunięty sektor i wskazał `UPDATE.COM`.
+- **Dźwięk wraca po uśpieniu komputera.** Na Macu, w Safari i w Chrome, zamknięcie
+  klapki potrafiło zostawić emulator bez dźwięku, a wyłączenie i włączenie dźwięku
+  w ustawieniach nie pomagało; pomagało dopiero przeładowanie strony. Przeglądarka po
+  uśpieniu potrafi zostawić dźwięk strony zatrzymany, grający z zegarem, który stoi,
+  albo grający na pozór normalnie, choć nic nie dociera do głośnika, a emulator wciąż
+  grał przez niego. Teraz zauważa, że komputer spał, i uruchamia dźwięk od nowa: od
+  razu albo, jeśli przeglądarka chce najpierw gestu, przy najbliższym naciśnięciu
+  klawisza lub kliknięciu. Wyłączenie i włączenie dźwięku w ustawieniach też zawsze
+  uruchamia go od nowa. Dziękujemy szymonu, który to zgłosił i przetestował poprawkę,
+  oraz Markowi Pająkowi, który również przetestował ją na Macu.
+
+### Dodane
+
+- **Pole „Karta zapisywana z UPDATE.COM”** pod każdą kartą 256 KB w panelu karty,
+  w obu slotach. Mówi panelowi, w którym z dwóch układów jest karta.
+  - Nowa karta ma je odznaczone.
+  - Obraz karty wczytany z pliku ustawia je według tego, co jest na karcie, jeśli
+    da się to z niej odczytać. Notka pod polem mówi, na co wygląda karta.
+  - Ustawienie zapamiętuje się razem z kartą, w przeglądarce i w zapisanych stanach.
+  - Kiedy emulowane Portfolio ma załadowany `UPDATE.COM`, a pole jest odznaczone, albo
+    odwrotnie, mówią o tym panel karty i pasek stanu.
+
+### Uwaga dla użytkowników
+
+- Karty zapisane przed 1.05 wracają z odznaczonym polem, czyli tak, jak panel czytał je
+  do tej pory. Jeśli Twoja była zapisywana na Portfolio, które ładuje `UPDATE.COM`,
+  zaznacz pole; notka pod nim mówi, na który układ wygląda karta. Zmiana pola niczego na
+  karcie nie przesuwa, zmienia tylko sposób, w jaki panel ją czyta.
+- Projekt nie rozpowszechnia `UPDATE.COM`.
+
+## 1.04 — 2026-12-06 — `03d2c78`
 
 ### Dodane
 

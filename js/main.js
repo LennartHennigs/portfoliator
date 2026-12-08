@@ -116,6 +116,10 @@ const els = {
   cardWritable: document.getElementById('opt-card-rw'),
   cardMkdir: document.getElementById('card-mkdir'),
   cardPath: document.getElementById('card-path'),
+  cardLayout: document.getElementById('card-layout'),
+  cardUpdate: document.getElementById('opt-card-update'),
+  cardLayoutNote: document.getElementById('card-layout-note'),
+  cardUpdateWarn: document.getElementById('card-update-warn'),
 
   hpc104: document.getElementById('opt-hpc104'),
   stateMsg: document.getElementById('state-msg'),
@@ -131,6 +135,10 @@ const els = {
   cardBWritable: document.getElementById('opt-cardb-rw'),
   cardBMkdir: document.getElementById('cardb-mkdir'),
   cardBPath: document.getElementById('cardb-path'),
+  cardBLayout: document.getElementById('cardb-layout'),
+  cardBUpdate: document.getElementById('opt-cardb-update'),
+  cardBLayoutNote: document.getElementById('cardb-layout-note'),
+  cardBUpdateWarn: document.getElementById('cardb-update-warn'),
   parallel: document.getElementById('opt-parallel'),
   parallelPanel: document.getElementById('parallel-panel'),
   linkFile: document.getElementById('link-file'),
@@ -219,6 +227,10 @@ let worker = null;
 let currentCard = null;
 
 const audio = new AudioOutput();
+// Sleep is told from a gap between heartbeats. Chrome runs a tab hidden for a
+// while on one timer a minute, so the gap has to be well beyond that.
+const SLEEP_BEAT_MS = 10_000;
+const SLEEP_GAP_MS = 3 * 60_000;
 
 // ---- ROM images -----------------------------------------------------------
 
@@ -1111,7 +1123,9 @@ const SLOTS = {
     storageKey: 'cardA',
     insertMsg: 'insertCard',
     ejectMsg: 'ejectCard',
+    name: 'A',
     image: null,
+    update: false,
     gen: 0,
     cwd: [],
     el: (name) => els[`card${name}`],
@@ -1121,7 +1135,9 @@ const SLOTS = {
     storageKey: 'cardB',
     insertMsg: 'insertCardB',
     ejectMsg: 'ejectCardB',
+    name: 'B',
     image: null,
+    update: false,
     gen: 0,
     cwd: [],
     el: (name) => els[`cardB${name}`],
@@ -1131,6 +1147,104 @@ const SLOTS = {
 function slotWritable(slot) {
   const box = slot.el('Writable');
   return box ? box.checked : true;
+}
+
+/**
+ * How the card in a slot is laid out, as fat12.js takes it. Only a card larger
+ * than 128 KB has two layouts - one for DIP-DOS on its own, one for DIP-DOS with
+ * UPDATE.COM resident - and nothing in the image says which; the slot remembers
+ * it, the box in the card panel shows it, and a saved state carries it.
+ */
+const cardOpts = (slot) => ({ update: slot.update });
+
+/** Remembers the layout of the slot's card, here and in the worker's copy. */
+function setCardLayout(slot, update, { tellWorker = true } = {}) {
+  slot.update = !!update;
+  storage.put(`${slot.storageKey}Update`, slot.update).catch(() => {});
+  if (tellWorker && worker) worker.postMessage({ type: 'setCardLayout', slot: slot.name, update: slot.update });
+}
+
+/** A paged card with a file system - the only kind the layout matters for. */
+function hasTwoLayouts(image) {
+  if (!image || image.length <= 0x20000) return false;
+  try {
+    fat.readBPB(image);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Whether something resident holds INT 13h in the emulated machine - UPDATE.COM,
+// in practice. The worker says so whenever it changes; null until it first has.
+let int13Hooked = null;
+// Whether the status bar shows the warning below, so it can be taken down again.
+let layoutLabelUp = false;
+
+/** True when the slot's layout and the running machine disagree about UPDATE.COM. */
+function layoutClash(slot) {
+  return hasTwoLayouts(slot.image) && int13Hooked !== null && int13Hooked !== slot.update;
+}
+
+/**
+ * The layout box under a paged card: its state, what the card itself suggests,
+ * and a warning when the emulated Portfolio is set up the other way.
+ */
+function refreshCardLayout(slot) {
+  const box = slot.el('Layout');
+  if (!box) return;
+  box.hidden = !hasTwoLayouts(slot.image);
+  if (box.hidden) return;
+
+  slot.el('Update').checked = slot.update;
+
+  const note = slot.el('LayoutNote');
+  const found = fat.detectLayout(slot.image);
+  const mine = slot.update ? 'update' : 'rom';
+  note.className = found && found !== mine ? 'hint warn' : 'hint';
+  const withUpdate = found === 'update';
+  let text;
+  if (!found) {
+    text = t('Druga połowa karty nie zawiera jeszcze plików, więc na razie oba ustawienia dają to samo.');
+  } else if (found === mine) {
+    text = withUpdate
+      ? t('Pliki na karcie wyglądają na zapisane z UPDATE.COM, zgodnie z tym ustawieniem.')
+      : t('Pliki na karcie wyglądają na zapisane bez UPDATE.COM, zgodnie z tym ustawieniem.');
+  } else {
+    text = withUpdate
+      ? t('Pliki na karcie wyglądają na zapisane z UPDATE.COM, a to ustawienie każe czytać je bez niego. Pliki z drugiej połowy karty wyjdą przesunięte o 512 bajtów.')
+      : t('Pliki na karcie wyglądają na zapisane bez UPDATE.COM, a to ustawienie każe czytać je z nim. Pliki z drugiej połowy karty wyjdą przesunięte o 512 bajtów.');
+  }
+  note.textContent = text;
+
+  const warn = slot.el('UpdateWarn');
+  warn.hidden = !layoutClash(slot);
+  if (!warn.hidden) {
+    warn.textContent = int13Hooked
+      ? t('W Portfolio działa program, który przejął INT 13h (zapewne UPDATE.COM), a ta karta jest ustawiona jako zapisywana bez niego. Portfolio i ten panel zobaczą pliki z drugiej połowy karty w różnych miejscach.')
+      : t('Ta karta jest ustawiona jako zapisywana z UPDATE.COM, a w Portfolio nie jest on załadowany. Portfolio i ten panel zobaczą pliki z drugiej połowy karty w różnych miejscach.');
+  }
+
+  if (layoutLabelUp && !Object.values(SLOTS).some(layoutClash)) {
+    sayStatus(() => t('uruchomiony'), 'ok');
+    layoutLabelUp = false;
+  }
+}
+
+/** The worker reports a change of hands on INT 13h. */
+function onInt13(hooked) {
+  const first = int13Hooked === null;
+  const before = Object.values(SLOTS).map(layoutClash);
+  int13Hooked = hooked;
+  Object.values(SLOTS).forEach((slot, i) => {
+    refreshCardLayout(slot);
+    // Said in the status bar too, since the card panel is usually closed - but
+    // not for the first report after start-up, when nothing has changed hands.
+    if (!first && !before[i] && layoutClash(slot)) {
+      sayStatus(() => t('karta w slocie {0} — ustawienie UPDATE.COM niezgodne z Portfolio, szczegóły w oknie karty', slot.drive), 'warn');
+      layoutLabelUp = true;
+    }
+  });
 }
 
 /** Installs an image in a slot: worker, storage and UI all follow. */
@@ -1147,6 +1261,7 @@ function setCard(slot, image, { reinsert = true, warn = false } = {}) {
       type: slot.insertMsg,
       data: image.slice(),
       writable: slotWritable(slot),
+      update: slot.update,
       gen: slot.gen,
     });
     saveCard(slot.storageKey, image);
@@ -1205,6 +1320,8 @@ function refreshCardUI(slot) {
   const where = slot.el('Path');
   if (where) { where.textContent = ''; where.hidden = true; }
 
+  refreshCardLayout(slot);
+
   if (!slot.image) {
     slot.cwd = [];
     info.textContent = t('Brak karty.');
@@ -1212,17 +1329,18 @@ function refreshCardUI(slot) {
   }
 
   const kb = formatNumber(slot.image.length / 1024);
+  const opts = cardOpts(slot);
 
   let entries;
   try {
     // The directory shown may be gone - deleted from the Portfolio, or the card
     // replaced by one with a different tree - and then the list starts over
     // from the root rather than showing nothing.
-    if (slot.cwd.length && !fat.dirExists(slot.image, cwdPath(slot))) slot.cwd = [];
-    entries = fat.listFiles(slot.image, cwdPath(slot)).filter((e) => !e.isVolume);
+    if (slot.cwd.length && !fat.dirExists(slot.image, cwdPath(slot), opts)) slot.cwd = [];
+    entries = fat.listFiles(slot.image, cwdPath(slot), opts).filter((e) => !e.isVolume);
     info.textContent = t('Karta {0} KB — {1} plik(ów), wolne {2} z {3} B',
       kb, entries.filter((e) => !e.isDirectory).length,
-      formatBytes(fat.freeSpace(slot.image)), formatBytes(fat.totalSpace(slot.image)));
+      formatBytes(fat.freeSpace(slot.image, opts)), formatBytes(fat.totalSpace(slot.image, opts)));
   } catch (err) {
     // No file system is no fault when the card is a ROM extension: the BIOS
     // runs it from its first bytes, and that is all it is for.
@@ -1295,7 +1413,7 @@ function refreshCardUI(slot) {
       const get = document.createElement('button');
       get.textContent = t('pobierz');
       get.addEventListener('click', () => {
-        const data = fat.readFile(slot.image, entry.name, dir);
+        const data = fat.readFile(slot.image, entry.name, dir, opts);
         if (data) downloadBlob(data, entry.name, 'application/octet-stream');
       });
 
@@ -1307,14 +1425,14 @@ function refreshCardUI(slot) {
         })) return;
         // The card may have been swapped or written to while the question was up.
         if (!slot.image) return;
-        fat.deleteFile(slot.image, entry.name, dir);
+        fat.deleteFile(slot.image, entry.name, dir, cardOpts(slot));
         setCard(slot, slot.image, { warn: true });
       });
 
       actions.append(get, del);
     } else {
       del.addEventListener('click', async () => {
-        const inside = fat.countTree(slot.image, entry.name, dir);
+        const inside = fat.countTree(slot.image, entry.name, dir, opts);
         if (!await confirmModal({
           title: t('Usunąć katalog {0} z karty {1}?', shown, slot.drive),
           message: inside.files || inside.dirs
@@ -1324,7 +1442,7 @@ function refreshCardUI(slot) {
           ok: t('Usuń'),
         })) return;
         if (!slot.image) return;
-        fat.deleteDir(slot.image, entry.name, dir);
+        fat.deleteDir(slot.image, entry.name, dir, cardOpts(slot));
         setCard(slot, slot.image, { warn: true });
       });
       actions.append(del);
@@ -1355,7 +1473,7 @@ async function makeDirOnCard(slot) {
   });
   if (name === null || !slot.image) return;
   try {
-    fat.makeDir(slot.image, name, dir);
+    fat.makeDir(slot.image, name, dir, undefined, cardOpts(slot));
   } catch (err) {
     await noticeModal({ title: t('Nie utworzono katalogu'), message: err.message });
     return;
@@ -1376,7 +1494,7 @@ async function addFilesToCard(slot, files) {
   for (const file of files) {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
-      added.push(fat.addFile(slot.image, file.name, data, new Date(file.lastModified), cwdPath(slot)));
+      added.push(fat.addFile(slot.image, file.name, data, new Date(file.lastModified), cwdPath(slot), cardOpts(slot)));
     } catch (err) {
       // Shown once what did go in is on the card, so the list behind the notice
       // is already the true one.
@@ -1995,6 +2113,8 @@ function adoptRestoredCard(slot, card, gen) {
   if (slot === SLOTS.A) currentCard = slot.image;
   const box = slot.el('Writable');
   if (card && box) box.checked = card.writable;
+  // The worker's copy already carries it; only the host's note follows.
+  setCardLayout(slot, !!(card && card.update), { tellWorker: false });
   if (card) saveCard(slot.storageKey, card.data);
   else storage.remove(slot.storageKey).catch(() => {});
   slot.el('Warn').hidden = true;
@@ -2062,10 +2182,12 @@ function onWorkerMessage(e) {
         sayStatus(() => t('wyłączony (soft power off)'), 'warn');
         poweredOffLabelUp = true;
         pausedLabelUp = false;
+        layoutLabelUp = false;
       } else if (msg.paused) {
         sayStatus(() => t('zatrzymany w inspektorze'), 'warn');
         poweredOffLabelUp = false;
         pausedLabelUp = true;
+        layoutLabelUp = false;
       } else if (poweredOffLabelUp || pausedLabelUp) {
         sayStatus(() => t('uruchomiony'), 'ok');
         poweredOffLabelUp = false;
@@ -2106,6 +2228,10 @@ function onWorkerMessage(e) {
       saveCard('hpc104ram', msg.data);
       // Drive C: may well be in here rather than in the on-board RAM.
       lastHpc104Ram = msg.data;
+      break;
+
+    case 'int13':
+      onInt13(!!msg.hooked);
       break;
 
     case 'hpc104ram2':
@@ -2744,16 +2870,54 @@ function wireControls() {
       return;
     }
 
-    const ok = await audio.start();
+    // Always a new context: one can be dead without showing it, and this
+    // switch is what a user reaches for when the sound has gone.
+    const ok = await audio.start(true);
     if (!ok) {
       els.audioSwitch.checked = false;       // nothing was switched on, so say so
       showAudioOptions();
-      sayAudio(() => t('Ta przeglądarka nie udostępnia Web Audio.'));
+      sayAudio(audio.available
+        ? () => t('Przeglądarka nie pozwoliła włączyć dźwięku — spróbuj przełącznikiem jeszcze raz.')
+        : () => t('Ta przeglądarka nie udostępnia Web Audio.'));
       return;
     }
     audio.setMuted(false);
     showAudioOptions();
     sayAudioState();
+  });
+
+  // After the computer has slept, Safari leaves the sound dead with the switch
+  // still on. Waking it needs a gesture, so the next key or click does it,
+  // and coming back to the tab gets a try too, for browsers that allow it.
+  let reviving = false;
+  const reviveAudio = async () => {
+    if (!els.audioSwitch.checked || audio.running || reviving) return;
+    reviving = true;
+    try {
+      await audio.start();
+    } finally {
+      reviving = false;
+    }
+  };
+  const early = { capture: true, passive: true };
+  window.addEventListener('keydown', reviveAudio, early);
+  window.addEventListener('pointerdown', reviveAudio, early);
+  window.addEventListener('pageshow', reviveAudio);
+
+  // A sleeping computer stops the page's timers, so a tick that comes far
+  // later than it should - later than even a long-hidden tab is throttled to -
+  // means it has slept. The context is then not trusted any more.
+  let lastBeat = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - lastBeat > SLEEP_GAP_MS) {
+      audio.markStale();
+      reviveAudio();
+    }
+    lastBeat = now;
+  }, SLEEP_BEAT_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reviveAudio();
   });
 
   els.volume.addEventListener('input', () => {
@@ -2778,6 +2942,10 @@ function wireControls() {
       // start of the chip, with the rest of the chip erased.
       const { image, padded } = padCardImage(new Uint8Array(await file.arrayBuffer()));
       slot.cwd = [];
+      // A 256 KB card this page formatted before 1.05 gets the page headers the
+      // ROM's FORMAT writes, and the layout is read off the card where it can be.
+      fat.ensurePageHeaders(image);
+      setCardLayout(slot, fat.detectLayout(image) === 'update', { tellWorker: false });
       setCard(slot, image, { warn: true });
       e.target.value = '';
       if (padded) {
@@ -2796,6 +2964,11 @@ function wireControls() {
 
     slot.el('Mkdir').addEventListener('click', () => makeDirOnCard(slot));
 
+    slot.el('Update').addEventListener('change', (e) => {
+      setCardLayout(slot, e.target.checked);
+      refreshCardUI(slot);
+    });
+
     document.getElementById(ids.create).addEventListener('click', async () => {
       const size = Number(slot.el('Size').value);
       if (slot.image && !await confirmModal({
@@ -2804,6 +2977,7 @@ function wireControls() {
         ok: t('Zastąp'),
       })) return;
       slot.cwd = [];
+      setCardLayout(slot, false, { tellWorker: false });
       setCard(slot, fat.formatCard(size), { warn: true });
     });
 
@@ -2814,6 +2988,8 @@ function wireControls() {
       if (slot === SLOTS.A) currentCard = null;
       slot.el('File').value = '';
       storage.remove(slot.storageKey).catch(() => {});
+      slot.update = false;
+      storage.remove(`${slot.storageKey}Update`).catch(() => {});
       refreshCardUI(slot);
     });
 
@@ -2841,6 +3017,7 @@ function wireControls() {
         type: 'insertCardB',
         data: SLOTS.B.image.slice(),
         writable: slotWritable(SLOTS.B),
+        update: SLOTS.B.update,
         gen: SLOTS.B.gen,
       });
     }
@@ -3069,6 +3246,13 @@ async function boot() {
   // erased tail now, so they read as they would on hardware.
   const card = padStoredCard('cardA', await storage.get('cardA').catch(() => null));
   const cardB = padStoredCard('cardB', await storage.get('cardB').catch(() => null));
+  // 256 KB cards this page formatted before 1.05 lack the page headers that
+  // UPDATE.COM checks; the sector they go in never holds data.
+  if (card && fat.ensurePageHeaders(card)) saveCard('cardA', card);
+  if (cardB && fat.ensurePageHeaders(cardB)) saveCard('cardB', cardB);
+  // Stored before 1.05 there is no note, and the page read every card the rom way.
+  SLOTS.A.update = !!(card && await storage.get('cardAUpdate').catch(() => false));
+  SLOTS.B.update = !!(cardB && await storage.get('cardBUpdate').catch(() => false));
   const hpc104Ram = await storage.get('hpc104ram').catch(() => null);
   const hpc104Ram2 = await storage.get('hpc104ram2').catch(() => null);
 
@@ -3118,6 +3302,7 @@ async function boot() {
     nvram: nvram ? nvram.buffer : null,
     card: card ? card.buffer : null,
     cardWritable: true,
+    cardUpdate: SLOTS.A.update,
     peripheral: els.serial.checked ? 'serial' : (els.parallel.checked ? 'parallel' : 'none'),
     hpc104: els.hpc104.checked,
     ramFill: els.ramRandom.checked ? 'random' : 'zero',
@@ -3127,6 +3312,7 @@ async function boot() {
     hpc104bRam: hpc104Ram2 ? hpc104Ram2.buffer : null,
     cardB: cardB ? cardB.buffer : null,
     cardBWritable: true,
+    cardBUpdate: SLOTS.B.update,
   }, [images.sysRom.buffer, images.lcdCharRom.buffer, images.cgRom.buffer]);
 
   applyStandby();

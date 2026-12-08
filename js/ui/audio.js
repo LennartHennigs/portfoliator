@@ -25,6 +25,9 @@ const MIN_LEAD = 0.015;    // below this we have fallen behind and must resync
 const MAX_LEAD = 0.25;     // above this latency is audible, so pull back
 const RAMP = 0.0015;       // gate smoothing, in seconds
 const CLICK_GAP = 0.0008;  // merges the two edges of one key click into one hit
+const RESUME_WAIT = 400;   // ms; Safari's resume() can stay pending forever
+const CLOCK_PROBE = 0.12;  // s of page time in which a live clock must move
+const STALL_AFTER = 1.0;   // s of page time with a frozen clock before giving up
 
 // Telephone passband. The low corner is what a small transducer physically
 // cannot deliver; the high corner is where the case and the chip's own filter
@@ -57,19 +60,57 @@ export class AudioOutput {
     this.volume = 0.25;
     this.muted = false;
     this.timbre = 'speaker';     // 'speaker' = filtered near-sine, 'raw' = square
+    this.stalled = false;        // 'running', but the clock stopped (Safari after sleep)
+    this.clockSeen = -1;         // context time at the last schedule() ...
+    this.clockSeenAt = 0;        // ... and the page time it was seen at
+    this.stale = false;          // the computer has slept since this context was made
+    this.capturing = false;      // a recording holds the current context's stream
+  }
+
+  /** Whether this browser has Web Audio at all. */
+  get available() {
+    return !!(window.AudioContext || window.webkitAudioContext);
   }
 
   get running() {
-    return !!this.ctx && this.ctx.state === 'running';
+    return !!this.ctx && this.ctx.state === 'running' && !this.stalled && !this.stale;
   }
 
-  /** Must be called from a user gesture; browsers block audio otherwise. */
-  async start() {
+  /**
+   * The computer has slept. Chrome on a Mac can come back with a context that
+   * says 'running', with a clock that moves, and plays nothing - there is no
+   * telling it from a live one, so after sleep it is simply not trusted: sound
+   * stops being scheduled into it, and the next start() builds a new one.
+   */
+  markStale() {
+    if (this.ctx) this.stale = true;
+  }
+
+  /**
+   * Must be called from a user gesture; browsers block audio otherwise.
+   *
+   * Also the way back after the machine has slept. Safari leaves the context
+   * 'interrupted' (a WebKit-only state the old check for 'suspended' missed),
+   * sometimes with a resume() that never settles, and sometimes 'running' with
+   * a clock that no longer moves. A context that cannot be woken is replaced.
+   *
+   * fresh asks for a new context even when the old one looks alive - the sound
+   * switch does, since a context can be silent without showing it. A context
+   * a recording is drawing from is kept: replacing it would leave the file's
+   * sound track behind on the old one.
+   */
+  async start(fresh = false) {
+    if (this.ctx && (fresh || this.stale) && !this.capturing) this.discard();
+    if (this.ctx && !(await this.wake())) this.discard();
+
     if (!this.ctx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return false;
 
       this.ctx = new Ctx();
+      this.stalled = false;
+      this.stale = false;
+      this.clockSeen = -1;
 
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : this.volume;
@@ -119,8 +160,48 @@ export class AudioOutput {
       this.audioClock = this.ctx.currentTime + LOOKAHEAD;
     }
 
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    if (this.ctx.state !== 'running') await this.resumeWithin(RESUME_WAIT);
     return this.running;
+  }
+
+  /** resume(), but one that gives up rather than hanging. */
+  async resumeWithin(ms) {
+    let timer;
+    const late = new Promise(done => { timer = setTimeout(done, ms); });
+    try {
+      await Promise.race([this.ctx.resume(), late]);
+    } catch {
+      // A context that refuses to resume is judged by its state below.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** True when the existing context is playing again, with a moving clock. */
+  async wake() {
+    if (this.ctx.state === 'closed') return false;
+    if (this.ctx.state !== 'running') await this.resumeWithin(RESUME_WAIT);
+    if (this.ctx.state !== 'running') return false;
+
+    const before = this.ctx.currentTime;
+    await new Promise(done => setTimeout(done, CLOCK_PROBE * 1000));
+    if (this.ctx.currentTime === before) return false;
+
+    this.stalled = false;
+    this.stale = false;
+    this.clockSeen = -1;
+    return true;
+  }
+
+  /** Lets go of a context that cannot be woken; start() builds a new one. */
+  discard() {
+    const old = this.ctx;
+    this.ctx = null;
+    this.master = this.bus = this.tap = this.clickBuffer = null;
+    this.filters = [];
+    this.voices = [];
+    this.lastClick = -1;
+    old.close().catch(() => {});
   }
 
   /** 'speaker' for the filtered near-sine, 'raw' for MAME's bare square wave. */
@@ -176,6 +257,7 @@ export class AudioOutput {
     if (!this.running) return;
 
     const now = this.ctx.currentTime;
+    if (this.clockFrozen(now)) return;
     if (this.audioClock < now + MIN_LEAD || this.audioClock > now + MAX_LEAD) {
       this.audioClock = now + LOOKAHEAD;
     }
@@ -191,6 +273,21 @@ export class AudioOutput {
     }
 
     this.audioClock += duration;
+  }
+
+  /**
+   * Notices a context that says 'running' while its clock stands still. Once
+   * seen, running turns false and stays so until start() wakes or replaces it.
+   */
+  clockFrozen(now) {
+    const at = performance.now();
+    if (now !== this.clockSeen) {
+      this.clockSeen = now;
+      this.clockSeenAt = at;
+      return false;
+    }
+    if (at - this.clockSeenAt > STALL_AFTER * 1000) this.stalled = true;
+    return this.stalled;
   }
 
   /**
@@ -243,12 +340,14 @@ export class AudioOutput {
     if (!this.ctx) return null;
     if (!this.tap) this.tap = this.ctx.createMediaStreamDestination();
     this.master.connect(this.tap);
+    this.capturing = true;
     return this.tap.stream;
   }
 
   /** Takes the recording branch off the output again. */
   releaseStream() {
     if (this.tap) this.master.disconnect(this.tap);
+    this.capturing = false;
   }
 
   /** Cuts everything off immediately, e.g. on reset. */

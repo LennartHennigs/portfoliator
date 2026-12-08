@@ -346,6 +346,22 @@
     </span>
   </label>
 
+  <div id="card-layout" hidden>
+    <label class="check">
+      <input type="checkbox" id="opt-card-update">
+      <span data-i18n-html>Karta zapisywana z UPDATE.COM
+        <em>Dotyczy tylko kart większych niż 128&nbsp;KB. DIP-DOS rozkłada na nich
+        pliki na dwa sposoby: bez programu <code>UPDATE.COM</code> pomija ostatni
+        sektor pierwszej połowy karty, z nim — nie. Od połowy karty oba układy
+        różnią się o jeden sektor, więc trzeba tu wskazać, którym zapisano kartę.
+        Zaznacz, jeśli Portfolio, które jej używa, ładuje <code>UPDATE.COM</code>,
+        np. w <code>AUTOEXEC.BAT</code>.</em>
+      </span>
+    </label>
+    <p class="hint" id="card-layout-note"></p>
+    <p class="hint warn" id="card-update-warn" hidden></p>
+  </div>
+
   <p class="hint" id="card-info" data-i18n>Brak karty.</p>
   <p class="hint card-path" id="card-path" hidden></p>
 
@@ -424,6 +440,17 @@
         <em>Tak samo jak w slocie A: odznacz, żeby udawać kartę tylko do odczytu.</em>
       </span>
     </label>
+
+    <div id="cardb-layout" hidden>
+      <label class="check">
+        <input type="checkbox" id="opt-cardb-update">
+        <span data-i18n-html>Karta zapisywana z UPDATE.COM
+          <em>Tak samo jak w slocie A:.</em>
+        </span>
+      </label>
+      <p class="hint" id="cardb-layout-note"></p>
+      <p class="hint warn" id="cardb-update-warn" hidden></p>
+    </div>
 
     <p class="hint" id="cardb-info" data-i18n>Brak karty.</p>
     <p class="hint card-path" id="cardb-path" hidden></p>

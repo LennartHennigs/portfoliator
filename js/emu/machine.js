@@ -63,13 +63,18 @@ const NMI_ENABLE = 0x08;
 //
 // What this models is confirmed: given a blank 256 KB card the ROM's own FORMAT
 // completes, reports 256 000 bytes, drives this register with page numbers 0, 1
-// and 2, and writes above the 128 KB mark. The layout DIP-DOS lays over that is
-// settled too, by watching which window addresses the ROM drives while reading a
-// file across the boundary: it takes volume sector 254 from page 0 at 1FC00h and
-// then goes straight to page 1 at 200h, so a kilobyte falls out of the volume -
-// the last sector of a page together with the first of the next. fat12.js builds
-// its 256 KB images to match, and tools/tests/card-page-gap.mjs holds both sides
-// of that agreement in place.
+// and 2 - the BIOS's card-size probe at E000:1361, which also leaves "DM" and
+// "P" with the page number at the start of every page after the first - and
+// writes above the 128 KB mark.
+//
+// Which sector of the volume lands where is not decided here: that is the ROM's
+// arithmetic, and the ROM disagrees with itself. The BIOS puts 256 sectors on
+// page 0 and 255 on page 1; DIP-DOS's driver hands it cylinder, head and sector
+// numbers worked out with 255 sectors to a head instead of 256, so without
+// UPDATE.COM volume sector 255 lands on page 1 at 200h and 1FE00h is never used.
+// UPDATE.COM hooks INT 13h and puts that right. Both layouts come out of this
+// one model, unchanged; js/ui/fat12.js knows them both, and
+// tools/tests/card-page-gap.mjs checks each against the ROM.
 const CARD_WINDOW = 0x20000;
 const CARD_PAGE_REGISTER = 0x0A;
 
@@ -148,7 +153,7 @@ export class Machine {
       () => this.soundEvents.push({ cycle: this.cycleCount, kind: 'click' }));
 
     // Memory card slot A (the internal credit-card connector).
-    this.cardA = null;          // { data: Uint8Array, writable: bool }
+    this.cardA = null;          // { data: Uint8Array, writable, dirty, page, update }
     // Expansion port device, e.g. the HPC-101 parallel interface.
     this.expansion = null;
 
@@ -778,8 +783,13 @@ export class Machine {
 
   // ---- cards --------------------------------------------------------------
 
-  insertCardA(data, writable) {
-    this.cardA = { data, writable, dirty: false, page: 0 };
+  /**
+   * `update` is the host's note of how DIP-DOS lays a paged card out (see
+   * js/ui/fat12.js). The machine never looks at it; it rides along with the card
+   * so that a saved state hands it back with the image.
+   */
+  insertCardA(data, writable, update = false) {
+    this.cardA = { data, writable, dirty: false, page: 0, update: !!update };
   }
 
   /**

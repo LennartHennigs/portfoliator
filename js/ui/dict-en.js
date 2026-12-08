@@ -143,6 +143,26 @@ export const EN_DICT = {
   'Nowa karta w slocie B:': 'New card in slot B:',
   'Karta zapisywalna <em>Tak samo jak w slocie A: odznacz, żeby udawać kartę tylko do odczytu.</em>':
     'Card is writable <em>As in slot A:, clear the box to play a read-only card.</em>',
+  'Karta zapisywana z UPDATE.COM <em>Dotyczy tylko kart większych niż 128&nbsp;KB. DIP-DOS rozkłada na nich pliki na dwa sposoby: bez programu <code>UPDATE.COM</code> pomija ostatni sektor pierwszej połowy karty, z nim — nie. Od połowy karty oba układy różnią się o jeden sektor, więc trzeba tu wskazać, którym zapisano kartę. Zaznacz, jeśli Portfolio, które jej używa, ładuje <code>UPDATE.COM</code>, np. w <code>AUTOEXEC.BAT</code>.</em>':
+    'Card written with UPDATE.COM <em>Applies only to cards larger than 128&nbsp;KB. DIP-DOS lays files out on them in one of two ways: without <code>UPDATE.COM</code> it skips the last sector of the first half of the card, with it it does not. From the middle of the card on the two layouts are one sector apart, so this box has to say which one the card was written in. Tick it if the Portfolio that uses the card loads <code>UPDATE.COM</code>, for instance in <code>AUTOEXEC.BAT</code>.</em>',
+  'Karta zapisywana z UPDATE.COM <em>Tak samo jak w slocie A:.</em>':
+    'Card written with UPDATE.COM <em>As in slot A:.</em>',
+  'Druga połowa karty nie zawiera jeszcze plików, więc na razie oba ustawienia dają to samo.':
+    'The second half of the card holds no files yet, so for now both settings come to the same.',
+  'Pliki na karcie wyglądają na zapisane z UPDATE.COM, zgodnie z tym ustawieniem.':
+    'The files on the card look written with UPDATE.COM, as this setting says.',
+  'Pliki na karcie wyglądają na zapisane bez UPDATE.COM, zgodnie z tym ustawieniem.':
+    'The files on the card look written without UPDATE.COM, as this setting says.',
+  'Pliki na karcie wyglądają na zapisane z UPDATE.COM, a to ustawienie każe czytać je bez niego. Pliki z drugiej połowy karty wyjdą przesunięte o 512 bajtów.':
+    'The files on the card look written with UPDATE.COM, but this setting reads them as written without it. Files in the second half of the card will come out 512 bytes out of place.',
+  'Pliki na karcie wyglądają na zapisane bez UPDATE.COM, a to ustawienie każe czytać je z nim. Pliki z drugiej połowy karty wyjdą przesunięte o 512 bajtów.':
+    'The files on the card look written without UPDATE.COM, but this setting reads them as written with it. Files in the second half of the card will come out 512 bytes out of place.',
+  'W Portfolio działa program, który przejął INT 13h (zapewne UPDATE.COM), a ta karta jest ustawiona jako zapisywana bez niego. Portfolio i ten panel zobaczą pliki z drugiej połowy karty w różnych miejscach.':
+    'A program in the Portfolio has taken over INT 13h (UPDATE.COM, most likely), but this card is set as written without it. The Portfolio and this panel will look for files in the second half of the card in different places.',
+  'Ta karta jest ustawiona jako zapisywana z UPDATE.COM, a w Portfolio nie jest on załadowany. Portfolio i ten panel zobaczą pliki z drugiej połowy karty w różnych miejscach.':
+    'This card is set as written with UPDATE.COM, but the Portfolio has not loaded it. The Portfolio and this panel will look for files in the second half of the card in different places.',
+  'karta w slocie {0} — ustawienie UPDATE.COM niezgodne z Portfolio, szczegóły w oknie karty':
+    'card in slot {0} — UPDATE.COM setting does not match the Portfolio, details in the card window',
 
   // ---- parallel port ------------------------------------------------------
   'Port równoległy (HPC-101)': 'Parallel port (HPC-101)',
@@ -653,6 +673,8 @@ export const EN_DICT = {
     'Sound on — two tones through the Portfolio\'s speaker filter, in the telephone band.',
   'Dźwięk wyciszony.': 'Sound muted.',
   'Ta przeglądarka nie udostępnia Web Audio.': 'This browser offers no Web Audio.',
+  'Przeglądarka nie pozwoliła włączyć dźwięku — spróbuj przełącznikiem jeszcze raz.':
+    'The browser would not let sound start — try the switch once more.',
 
   // ---- resets -------------------------------------------------------------
 

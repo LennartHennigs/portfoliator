@@ -1393,21 +1393,44 @@ stąd jego ostrzeżenie, że *żadne* oprogramowanie nie może używać tego baj
 Na karcie mieszczącej się w oknie żadnego zatrzasku nie ma i bajt jest zwykłą
 pamięcią — trzyma tam spację z nazwy OEM „DIP 2.0 ".
 
-Druga osobliwość: **wolumin nie leży na stronach płasko**. Zmierzone na obrazie
-zapisanym przez sam ROM — plik, którego wpis katalogowy wskazuje klaster 386,
-czyli sektor 395 według BPB, leży fizycznie w sektorze 397. Na każdej granicy
-z woluminu wypada kilobajt, czyli dwa sektory, a *które* dwa — odczytano z ROM-u,
-patrząc, po jakich adresach chodzi, czytając plik przez granicę: sektor woluminu
-254 bierze ze strony 0 spod `1FC00h` i przechodzi od razu na stronę 1 pod
-`200h`. Wypada więc sektor **ostatni** strony razem z **pierwszym** strony
-następnej — nie dwa pierwsze strony następnej, jak przyjmowano, dopóki nie
-trafiło się demo, które to zauważyło. Świeżo sformatowana karta zostawia oba
-nietknięte. Ostatni klaster, który BPB jeszcze zlicza, wypada już poza kartę
-i nie jest przydzielany.
+Druga osobliwość: **wolumin leży na stronach na jeden z dwóch sposobów**, zależnie
+od tego, czy w pamięci siedzi `UPDATE.COM`. Na każdej stronie poza pierwszą pierwszy
+sektor zajmuje rejestr strony i nigdy nie trzyma danych. Poza tym ROM nie zgadza się
+sam ze sobą:
 
-Obie strony tego są sprawdzane zestawem `cards`: czy maszyna czyta obraz zbudowany
-tutaj i czy nasz czytnik trafia w to, co zapisał ROM — dla wszystkich obrazów
-z katalogu `cards/` oraz dla karty 256 KB z plikiem po drugiej stronie granicy.
+- BIOS (INT 13h, `E000:0E82`) kładzie **256 sektorów na stronie 0** i po 255 na
+  każdej następnej. Sięga się do niego numerem cylindra, głowicy i sektora, a
+  cylindry liczy w górę: 511 sektorów na 2 głowice po 8 to 32 cylindry, czyli 256
+  sektorów na głowicę (`E000:0DEA`);
+- sterownik DIP-DOS-u zamienia sektor woluminu na te numery, dzieląc 511 / 2 **w dół**:
+  255 sektorów na głowicę (`FF00:03E4`).
+
+Bez `UPDATE.COM` sektor woluminu 255 wychodzi więc jako głowica 1, cylinder 0,
+sektor 1, a to dla BIOS-u jego sektor 256: strona 1 pod `200h`. Ostatni sektor
+strony 0, `1FE00h`, nie jest używany nigdy, a sektor woluminu 510 — ostatni klaster,
+który liczy BPB — wychodzi jako głowica 2, której BIOS nie przyjmuje. Zostaje 499
+klastrów (255 488 B), choć `CHKDSK` podaje 256 000.
+
+`UPDATE.COM` (sprawdzona wersja 1.10) przejmuje INT 13h i przelicza po myśli BIOS-u,
+więc sektor woluminu *N* to sektor *N* BIOS-u: 255 trafia pod `1FE00h`, 510 na koniec
+strony 1 i mieści się wszystkie 500 klastrów. Oba układy zgadzają się do sektora 254,
+a od 255 różnią się o jeden sektor, więc **karta zapisana jednym sposobem czytana
+drugim wychodzi przesunięta o 512 bajtów** — na prawdziwym Portfolio tak samo jak
+tutaj. Emulator wykonuje oba bez zmian, bo to cała arytmetyka ROM-u, a sprzęt pod
+nią jest ten sam.
+
+`UPDATE.COM` po każdym dostępie do stronicowanej karty sprawdza jeszcze, czy bajt
+`7Dh` strony zawiera jej numer. Bierze się to z procedury BIOS-u badającej pojemność
+karty (`E000:1361`), którą uruchamia `FORMAT`: zostawia `DM` na początku każdej
+strony poza pierwszą oraz `P` i numer strony pod `7Ch`–`7Dh`. Na karcie bez tego
+`UPDATE.COM` wypisuje `Set:01 Got:F6` i zatrzymuje maszynę — tak było z kartami
+zrobionymi na tej stronie przed 1.05.
+
+`tools/tests/card-page-gap.mjs` sprawdza oba układy wobec ROM-u: sektory czytane przez
+INT 25h tam, gdzie zapisała je strona, oraz plik skopiowany przez granicę stron
+DIP-DOS-owym `COPY`, który strona odczytuje bez zmian — bez `UPDATE.COM` i z nim.
+Projekt nie rozpowszechnia `UPDATE.COM`; zestaw szuka go pod `tools/UPDATE.COM`
+i bez niego tę połowę pomija.
 
 
 Karta jest bankowana w okno `C0000h–DFFFFh` w miejsce ROM-u aplikacji. Emulacja jest
@@ -1470,7 +1493,7 @@ i nie da się tego nadpisać.
 Panel karty ma wbudowany menedżer plików FAT12, więc nie trzeba niczego formatować
 z poziomu DOS-u:
 
-1. **Utwórz i sformatuj** kartę (32, 64 albo 128 KB).
+1. **Utwórz i sformatuj** kartę (32, 64, 128 albo 256 KB).
 2. **Dodaj pliki…** — wybierz pliki z dysku; trafiają do katalogu, który pokazuje
    lista — na początek do głównego. **Nowy katalog…** zakłada w nim podkatalog;
    kliknięcie nazwy katalogu wchodzi do niego, a `..` albo krok ścieżki nad listą
@@ -1484,6 +1507,28 @@ z poziomu DOS-u:
 Pliki z karty można też pobrać z powrotem na host (przycisk „pobierz" przy każdej
 pozycji) oraz zapisać cały obraz przyciskiem „Pobierz obraz".
 
+#### Karty 256 KB i `UPDATE.COM`
+
+DIP-DOS rozkłada drugą połowę karty 256 KB na jeden z dwóch sposobów, zależnie od
+tego, czy załadowano `UPDATE.COM` (szczegóły niżej, przy geometrii kart). Pod kartą
+256 KB panel pokazuje więc pole **Karta zapisywana z UPDATE.COM**. Mówi ono panelowi,
+jak czytać i zapisywać kartę; nie zmienia tego, co robi emulowane Portfolio — to
+zależy wyłącznie od tego, czy uruchomiono w nim `UPDATE.COM`.
+
+- Nowa karta ma pole odznaczone, czyli tak, jak DIP-DOS zapisuje bez `UPDATE.COM`.
+- Przy wczytaniu obrazu karty z pliku panel, jeśli się da, rozpoznaje układ po samej
+  karcie i zaznacza albo odznacza pole. Pod polem pisze, na co wygląda karta:
+  zapisana z `UPDATE.COM`, bez niego, albo bez niczego jeszcze w drugiej połowie,
+  gdzie oba układy są takie same.
+- Ustawienie zapamiętuje się razem z kartą, w przeglądarce i w zapisanych stanach.
+- Kiedy emulowane Portfolio ma załadowany `UPDATE.COM`, a pole jest odznaczone, albo
+  odwrotnie, panel i pasek stanu o tym mówią. Inaczej każde z nich szukałoby plików
+  z drugiej połowy karty gdzie indziej.
+
+Kartę 256 KB warto trzymać na stałe w jednym układzie. Pliki zapisane z `UPDATE.COM`
+i czytane bez niego — albo odwrotnie — wychodzą przesunięte, na prawdziwym Portfolio
+tak samo jak tutaj.
+
 Nazwy są konwertowane na 8.3 wielkimi literami; niedozwolone znaki zamieniane na `_`.
 Katalog główny mieści 32 / 64 / 128 pozycji zależnie od rozmiaru karty; podkatalog
 takiego limitu nie ma — rośnie o klaster, kiedy się zapełni, tak jak rośnie w DOS-ie.
@@ -1493,8 +1538,9 @@ nasze katalogi do `DIR`, `TYPE`, `CHKDSK` i `RD`, a sam czyta to, co zapisały j
 `MD` i `COPY`.
 
 `formatCard()` w [`js/ui/fat12.js`](js/ui/fat12.js) odtwarza format **bajt w bajt**
-identyczny z tym, co zapisuje `FORMAT A:` z ROM-u — sprawdzone dla wszystkich trzech
-rozmiarów. `FORMAT A:` z poziomu DOS-u też oczywiście działa.
+identyczny z tym, co zapisuje `FORMAT A:` z ROM-u — sprawdzone dla wszystkich czterech
+rozmiarów, łącznie z nagłówkiem strony karty 256 KB. `FORMAT A:` z poziomu DOS-u też
+oczywiście działa.
 
 ### Karta EPROM
 
@@ -1995,9 +2041,10 @@ od pomiarów rozbieżności z MAME po sam kod.
 ## Podziękowania
 
 Emulator był testowany przez następujące osoby:
-**Peri Noid**, **spkr/sfmx**, **MKM/Lamers**, **Cosi** i **tr1x/Agenda**. Ich testy,
-zgłoszenia i porównania z oryginalnym Portfolio wskazały miejsca, których
-sam bym z pewnością nie znalazł. Bardzo dziękuję za wsparcie w rozwoju tego programu.
+**Peri Noid**, **spkr/sfmx**, **MKM/Lamers**, **Cosi**, **tr1x/Agenda**, **Szymonu**
+i **Marek Pająk**. Ich testy, zgłoszenia i porównania z oryginalnym Portfolio
+wskazały miejsca, których sam bym z pewnością nie znalazł. Bardzo dziękuję za wsparcie
+w rozwoju tego programu.
 
 ## Źródła
 

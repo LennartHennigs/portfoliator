@@ -1408,20 +1408,44 @@ writing the page number to offset `000Ah` of the window (DIP's guide, section
 that fits the window there is no such latch and the byte is ordinary storage,
 holding the trailing space of the OEM name "DIP 2.0 ".
 
-The second oddity: **the volume is not laid out flat across the pages**. Measured
-against an image the ROM itself wrote — a file whose directory entry gives
-cluster 386, sector 395 by the BPB, has its data in sector 397. A kilobyte, two
-sectors, falls out of the volume at every boundary, and *which* two was read off
-the ROM as it reads a file across one: it takes volume sector 254 from page 0 at
-`1FC00h` and then goes straight to page 1 at `200h`. So the pair left out is the
-**last** sector of a page together with the **first** of the next — not the first
-two of the next, as was assumed until a demo turned up that noticed. A freshly
-formatted card leaves both untouched. The last cluster the BPB still counts falls
-past the end of the card and is never allocated.
+The second oddity: **the volume is laid out across the pages in one of two ways**,
+and which one depends on whether `UPDATE.COM` is resident. On every page after the
+first, the first sector holds the page register and never holds data. Beyond that
+the ROM disagrees with itself:
 
-Both directions are covered by the `cards` suite: whether the machine reads an
-image built here, and whether our reader lands where the ROM wrote — for every
-image in `cards/` and for a 256 KB card with a file beyond the page boundary.
+- the BIOS (INT 13h, `E000:0E82`) puts **256 sectors on page 0** and 255 on each
+  page after it. It is reached through cylinder, head and sector numbers, and
+  works out its cylinders by rounding up: 511 sectors over 2 heads of 8 is 32
+  cylinders, 256 sectors to a head (`E000:0DEA`);
+- DIP-DOS's own driver turns a volume sector into those numbers with 511 / 2
+  rounded **down**: 255 sectors to a head (`FF00:03E4`).
+
+Without `UPDATE.COM`, volume sector 255 therefore goes out as head 1, cylinder 0,
+sector 1, which the BIOS takes for its sector 256: page 1 at `200h`. Page 0's last
+sector, `1FE00h`, is never used, and volume sector 510, the last cluster the BPB
+counts, comes out as head 2, which the BIOS refuses. That leaves 499 clusters
+(255 488 B), although `CHKDSK` reports 256 000.
+
+`UPDATE.COM` (1.10 was checked) hooks INT 13h and redoes the conversion the BIOS's
+way, so volume sector *N* is the BIOS's sector *N*: 255 lands at `1FE00h`, 510 at the
+end of page 1, and all 500 clusters fit. The two layouts agree up to sector 254 and
+are one sector apart from 255 on, so **a card written one way reads 512 bytes out
+of place the other way** — on a real Portfolio as much as here. The emulator runs
+both unchanged, since all of this is the ROM's arithmetic and the hardware
+under it is the same.
+
+`UPDATE.COM` also checks, after every access to a paged card, that byte `7Dh` of
+the page holds the page number. That comes from the BIOS's card-size probe
+(`E000:1361`), which `FORMAT` runs: it leaves `DM` at the start of every page
+after the first and `P` with the page number at `7Ch`–`7Dh`. A card without it makes
+`UPDATE.COM` print `Set:01 Got:F6` and stop the machine — which is what cards made by
+this page before 1.05 did.
+
+`tools/tests/card-page-gap.mjs` checks both layouts against the ROM: sectors read
+through INT 25h where the page wrote them, and a file copied across the page
+boundary by DIP-DOS's `COPY` that the page reads back intact — without
+`UPDATE.COM` and with it. The project does not ship `UPDATE.COM`; the suite looks
+for it at `tools/UPDATE.COM` and skips that half when it is not there.
 
 
 A card is banked into the `C0000h–DFFFFh` window in place of the application
@@ -1483,7 +1507,7 @@ A:** when both carry one. To run the one on `C:` anyway, end the card's batch fi
 The card panel has a built-in FAT12 file manager, so there's no need to format
 anything from DOS:
 
-1. **Create and format** a card (32, 64, or 128 KB).
+1. **Create and format** a card (32, 64, 128 or 256 KB).
 2. **Add files…** — pick files from disk; they land in the directory the
    list is showing — the root to begin with.
    **New directory…** makes a subdirectory there; click a directory's name to
@@ -1499,6 +1523,30 @@ Files on the card can also be downloaded back to the host (a "download" button
 next to each entry), and the whole image can be saved with the "Download
 image" button.
 
+#### 256 KB cards and `UPDATE.COM`
+
+DIP-DOS lays the second half of a 256 KB card out in one of two ways, depending on
+whether `UPDATE.COM` is loaded (details under the card geometry below). Under a
+256 KB card the panel therefore shows the box **Card written with UPDATE.COM**. It
+tells the panel how to read and write the card; it does not change what the
+emulated Portfolio does — that depends only on whether `UPDATE.COM` has been run
+in it.
+
+- A new card starts with the box clear, which is how DIP-DOS writes without
+  `UPDATE.COM`.
+- When a card image is loaded from a file, the panel works the layout out from
+  the card itself where it can, and ticks or clears the box to match. Under the
+  box it says what the card looks like: written with `UPDATE.COM`, without it,
+  or with nothing yet in its second half, where the two layouts are the same.
+- The box is remembered with the card, in the browser and in saved states.
+- When the emulated Portfolio has `UPDATE.COM` loaded and the box is clear, or
+  the other way round, the panel and the status bar say so. The two would
+  otherwise find the files in the card's second half in different places.
+
+Keep a 256 KB card in one layout for good. Files written with `UPDATE.COM` and
+read without it — or the other way round — come out shifted, on a real Portfolio
+as much as here.
+
 Names are converted to 8.3 uppercase; disallowed characters become `_`. The
 root directory holds 32 / 64 / 128 entries depending on card size; a
 subdirectory has no such limit — it grows by a cluster whenever it fills, the
@@ -1510,7 +1558,8 @@ wrote.
 
 `formatCard()` in [`js/ui/fat12.js`](js/ui/fat12.js) reproduces, **byte for
 byte**, the exact format that `FORMAT A:` from ROM writes — verified for all
-three sizes. `FORMAT A:` from DOS naturally works too.
+four sizes, the 256 KB card's page header included. `FORMAT A:` from DOS
+naturally works too.
 
 ### EPROM card
 
@@ -2038,10 +2087,10 @@ reverse-engineering measurements against MAME to the code itself.
 ## Thanks
 
 The emulator was tested by the following people:
-**Peri Noid**, **spkr/sfmx**, **MKM/Lamers**, **Cosi** and **tr1x/Agenda**. Their tests,
-reports and comparisons against an original Portfolio pointed at things I would
-certainly never have found on my own. Thank you very much for helping this
-program along.
+**Peri Noid**, **spkr/sfmx**, **MKM/Lamers**, **Cosi**, **tr1x/Agenda**, **Szymonu**
+and **Marek Pająk**. Their tests, reports and comparisons against an original
+Portfolio pointed at things I would certainly never have found on my own. Thank you
+very much for helping this program along.
 
 ## Sources
 
