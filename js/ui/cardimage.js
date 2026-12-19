@@ -14,6 +14,8 @@
 const ERASED = 0xFF;
 const SMALLEST_CARD = 32 * 1024;
 const BANK = 128 * 1024;
+/** Largest file taken for a card: far above any real one, far below what would hang the tab. */
+export const MAX_CARD_FILE = 16 * 1024 * 1024;
 
 /** The size a card image occupies on real hardware. */
 export function cardSizeFor(length) {

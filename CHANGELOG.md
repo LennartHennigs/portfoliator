@@ -7,6 +7,29 @@ is marked by a version number, by the date the change reached the main branch, a
 by the short commit hash. The hash arrives one entry late, because a commit cannot
 know its own.
 
+## Unreleased
+
+### Added
+
+- **An MCP server that drives the headless emulator** (`tools/mcp/`). An LLM client such as
+  Claude Code can boot the real ROM, type and press keys, read the screen, inspect registers
+  and memory, call interrupts, and read or change the card in `A:`, which makes it possible
+  to automate tests of the ROM and of card images. See `tools/mcp/README.md`.
+
+### Changed
+
+- **The modem proxy checks which page is asking.** `tools/ws-tcp-proxy.mjs` lets in
+  only `https://portfoliator.atari.org.pl`, `localhost` and `127.0.0.1`, so a web page
+  you happen to have open can no longer reach your `--allow` targets. If you host
+  Portfoliator elsewhere, add the address with `--origin`.
+
+### Fixed
+
+- A card image file larger than 16 MB is refused instead of loaded, and "Add file" refuses a
+  file bigger than the card's free space before reading it.
+- A damaged file entry that claims a size of several GB no longer makes the card panel
+  allocate that much memory.
+
 ## 1.05 — 2026-12-18
 
 ### Fixed

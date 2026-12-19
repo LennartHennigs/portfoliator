@@ -6,6 +6,29 @@ Format według [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/). Wpis oz
 numer wersji, data trafienia zmiany do gałęzi głównej oraz skrócony identyfikator
 commita. Hash pojawia się z jednym wpisem opóźnienia, bo commit nie zna własnego.
 
+## Niewydane
+
+### Dodane
+
+- **Serwer MCP sterujący emulatorem bez przeglądarki** (`tools/mcp/`). Klient LLM, na
+  przykład Claude Code, może uruchomić prawdziwy ROM, wpisywać tekst i naciskać klawisze,
+  czytać ekran, oglądać rejestry i pamięć, wywoływać przerwania oraz czytać i zmieniać kartę
+  w `A:`, co pozwala automatyzować testy ROM-u i obrazów kart. Opis w `tools/mcp/README.md`.
+
+### Zmienione
+
+- **Proxy modemu sprawdza, która strona o coś prosi.** `tools/ws-tcp-proxy.mjs` wpuszcza
+  tylko `https://portfoliator.atari.org.pl`, `localhost` i `127.0.0.1`, więc otwarta
+  przypadkiem strona nie dosięgnie celów z `--allow`. Jeśli Portfoliator stoi gdzie
+  indziej, dopisz adres przez `--origin`.
+
+### Poprawione
+
+- Plik obrazu karty większy niż 16 MB jest odrzucany zamiast wczytywany, a „Dodaj plik” odrzuca
+  plik większy niż wolne miejsce na karcie, zanim go przeczyta.
+- Uszkodzony wpis pliku, który podaje rozmiar kilku GB, nie każe już panelowi karty
+  rezerwować tyle pamięci.
+
 ## 1.05 — 2026-12-18
 
 ### Poprawione

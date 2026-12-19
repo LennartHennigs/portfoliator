@@ -1,7 +1,12 @@
+import fs from 'node:fs';
 import { boot, run, screen, press, type, bootToPrompt, insertCard, cardPath, romsAvailable } from '../pofo-headless.mjs';
 
 if (!romsAvailable()) {
   console.log('POMINIĘTE — brak plików ROM w rom/ (patrz README)');
+  process.exit(0);
+}
+if (!fs.existsSync(cardPath('nucleus.img'))) {
+  console.log('POMINIĘTE — brak cards/nucleus.img (obrazy kart nie należą do repozytorium)');
   process.exit(0);
 }
 

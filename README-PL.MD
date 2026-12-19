@@ -215,6 +215,7 @@ js/ui/confirm.js        pytania i komunikaty w oknie strony
 js/ui/recorder.js       nagrywanie ekranu do pliku wideo, z obudową albo bez
 js/ui/dict-en.js        słownik: polski tekst źródłowy -> angielski
 tools/pofo-headless.mjs rdzeń emulatora uruchamiany w Node, bez przeglądarki
+tools/mcp/              serwer MCP: pozwala klientowi LLM sterować emulatorem bez przeglądarki (zob. tools/mcp/README.md)
 tools/run-tests.mjs     uruchamiacz zestawów testowych
 tools/i18n-check.mjs    kontrola kompletności słownika tłumaczeń
 tools/tests/            zestawy testowe (procesor, LCD, inspektor, interfejs, port szeregowy, energia)
@@ -1759,6 +1760,11 @@ node tools/ws-tcp-proxy.mjs --allow bbs.example.com:23
 
 Bez `--allow` nic nie jest osiągalne i to jest celowe: proxy, które łączy się
 gdziekolwiek, jest otwartą przekaźnią do sieci, w której stoi.
+
+Proxy sprawdza też, która strona o to prosi, bo każda strona w sieci może otworzyć
+WebSocket do `localhost`. Wpuszcza `https://portfoliator.atari.org.pl`, `localhost`
+i `127.0.0.1`. Jeśli Portfoliator stoi gdzie indziej (inna domena albo adres w sieci
+lokalnej, np. `http://192.168.1.5:8000`), dopisz go: `--origin https://twoja.strona`.
 
 Port 23 to nie surowy strumień bajtów, tylko telnet: druga strona wita się
 negocjacją opcji (`FF FB 03 FF FB 01 …`), którą program terminalowy z 1989 roku

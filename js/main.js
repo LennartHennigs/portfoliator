@@ -17,7 +17,7 @@ import { SerialHub } from './ui/serial.js';
 import { encode as encodeState, decode as decodeState, nazwaPliku } from './ui/statefile.js';
 import { confirmModal, noticeModal, promptModal } from './ui/confirm.js';
 import { isoDate, isoDateTime, fileStamp, formatNumber } from './ui/format.js';
-import { padCardImage, romSignature } from './ui/cardimage.js';
+import { padCardImage, romSignature, MAX_CARD_FILE } from './ui/cardimage.js';
 import { ScreenRecorder, FRAMES, recordingLayout, recordingSupported, formatElapsed } from './ui/recorder.js';
 
 const SCREEN_W = 240;
@@ -1493,6 +1493,9 @@ async function addFilesToCard(slot, files) {
   const added = [];
   for (const file of files) {
     try {
+      // Before reading it: a file bigger than the free space cannot fit, and may be gigabytes.
+      const free = fat.freeSpace(slot.image, cardOpts(slot));
+      if (file.size > free) throw new Error(t('plik ma {0} B, na karcie jest wolnych {1} B.', formatNumber(file.size), formatNumber(free)));
       const data = new Uint8Array(await file.arrayBuffer());
       added.push(fat.addFile(slot.image, file.name, data, new Date(file.lastModified), cwdPath(slot), cardOpts(slot)));
     } catch (err) {
@@ -2938,6 +2941,11 @@ function wireControls() {
     slot.el('File').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
+      if (file.size > MAX_CARD_FILE) {
+        e.target.value = '';
+        noticeModal({ title: t('Plik za duży'), message: t('Plik {0} ma {1} B - to nie jest obraz karty (najwyżej {2} MB).', file.name, formatNumber(file.size), MAX_CARD_FILE / 1048576) });
+        return;
+      }
       // A raw ROM shorter than a card goes in the way it would be burnt: at the
       // start of the chip, with the rest of the chip erased.
       const { image, padded } = padCardImage(new Uint8Array(await file.arrayBuffer()));

@@ -19,7 +19,7 @@ claude mcp add portfoliator -- node "$PWD/server.mjs"   # a new session then lis
 | `pofo_boot` | Boot to the DIP-DOS prompt (under a second), optionally with a 128 KB FAT12 card image in `A:`. Saves the snapshot `boot`. |
 | `pofo_screen`, `pofo_type`, `pofo_key`, `pofo_keys`, `pofo_wait_for`, `pofo_run` | Look at the 80x25 text screen, type, press keys (`pofo_keys` takes a whole sequence such as `["Atari+S","Down*5","Enter"]`), wait for text, let time pass. Most take `view`: `full`, `diff` (only changed rows) or `none`. |
 | `pofo_regs`, `pofo_mem`, `pofo_poke`, `pofo_disasm`, `pofo_call_int` | CPU registers, memory hex dump and writes, 8086 disassembly (BIOS at `E000:0000`, application ROM at `C000:0000`), call an interrupt such as `INT 21h` and read AX BX CX DX. |
-| `pofo_card` | List, read, dump, put, delete files on the card in `A:` and set their attributes. Changes show up in the ROM at once. |
+| `pofo_card` | List, read, put, delete files on the card in `A:` and set their attributes (`pofo_dump card` saves the whole image). Changes show up in the ROM at once. |
 | `pofo_dump` | Write RAM, the system ROM or the card to `tmp/` (gitignored) with size and SHA-1. |
 | `pofo_snapshot`, `pofo_restore` | Save and restore the whole machine state by name. |
 

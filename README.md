@@ -1789,6 +1789,12 @@ node tools/ws-tcp-proxy.mjs --allow bbs.example.com:23
 Without `--allow` nothing is reachable, and that's deliberate: a proxy that
 connects anywhere is an open relay into whatever network it runs on.
 
+The proxy also checks which page is asking, because any web page can open a
+WebSocket to `localhost`. It lets in `https://portfoliator.atari.org.pl`,
+`localhost` and `127.0.0.1`. If you host Portfoliator somewhere else (another
+domain, or a LAN address such as `http://192.168.1.5:8000`), add it:
+`--origin https://your.site`.
+
 Port 23 isn't a raw byte stream — it's telnet: the far end opens with option
 negotiation (`FF FB 03 FF FB 01 …`) that a terminal program from 1989 would
 print as garbage, and some BBSes wait for a reply before showing their

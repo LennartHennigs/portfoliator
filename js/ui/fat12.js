@@ -689,8 +689,8 @@ function dirEntries(image, bpb, cluster) {
         raw,
         attr: image[off + 11],
         cluster: image[off + 26] | (image[off + 27] << 8),
-        size: image[off + 28] | (image[off + 29] << 8) |
-              (image[off + 30] << 16) | (image[off + 31] << 24),
+        size: (image[off + 28] | (image[off + 29] << 8) |
+               (image[off + 30] << 16) | (image[off + 31] << 24)) >>> 0,
       });
     }
     return false;
@@ -711,6 +711,8 @@ function dirEntries(image, bpb, cluster) {
 
 /** Follows a cluster chain and returns the first `size` bytes of it. */
 function readChain(image, bpb, cluster, size) {
+  // A damaged entry can claim up to 4 GB; the chain cannot hold more than the card.
+  size = Math.min(size, bpb.clusterCount * bpb.clusterSize);
   const out = new Uint8Array(size);
   let written = 0, c = cluster, guard = bpb.clusterCount + 2;
 

@@ -194,6 +194,18 @@ function clusterAt(bpb, img, c) {
   check('plik w tym katalogu czyta się z powrotem', same(readFile(img, 'DANE.BIN', 'DALEKO'), data));
 }
 
+// Uszkodzony wpis: rozmiar 4 GB nie może dać tablicy większej niż karta.
+{
+  const img = formatCard(131072);
+  addFile(img, 'ZLY.TXT', text('abc'), WHEN, '');
+  const off = readBPB(img).rootStart + listFiles(img, '').find((e) => e.name === 'ZLY.TXT').index * 32;
+  img.fill(0xFF, off + 28, off + 32);
+  const got = readFile(img, 'ZLY.TXT', '');
+  check('rozmiar 4 GB we wpisie nie daje tablicy większej niż karta', !!got && got.length <= img.length, `${got && got.length} B`);
+  const viaPath = (() => { try { return readPath(img, 'ZLY.TXT'); } catch (e) { return e; } })();
+  check('to samo przez readPath (rozmiar nie robi się ujemny)', viaPath instanceof Uint8Array && viaPath.length <= img.length, String(viaPath && viaPath.length));
+}
+
 // ---- 2. zgodność z DIP-DOS-em ----------------------------------------------
 
 if (!romsAvailable()) {

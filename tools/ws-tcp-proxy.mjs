@@ -5,7 +5,7 @@
 // a WebSocket, opens a TCP connection to the requested host and port, and pipes
 // bytes both ways.
 //
-//   node tools/ws-tcp-proxy.mjs --allow bbs.example.com:23,localhost:23
+//   node tools/ws-tcp-proxy.mjs --allow bbs.example.com:23,localhost:23 [--origin https://my.site]
 //
 // Then in Portfoliator: Port szeregowy -> Wirtualny modem, template
 //   ws://localhost:8081/?host={host}&port={port}
@@ -43,6 +43,12 @@ const ALLOW = (args.get('allow') || '')
   .split(',')
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);
+
+// Browsers let any page open a WebSocket to localhost, so the page's Origin has to be checked too.
+// A request with no Origin is not from a browser page and is let through.
+const ORIGINS = ['https://portfoliator.atari.org.pl', ...(args.get('origin') || '').split(',')]
+  .map((s) => s.trim().toLowerCase().replace(/\/+$/, '')).filter(Boolean);
+const originOk = (o) => !o || ORIGINS.includes(o.toLowerCase()) || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(o);
 
 if (ALLOW.length === 0) {
   console.error('Nie podano --allow, więc nic nie jest osiągalne.');
@@ -325,6 +331,7 @@ server.on('upgrade', (req, socket, head) => {
   };
 
   if (!key) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+  if (!originOk(req.headers.origin)) { refuse(`strona ${req.headers.origin} spoza listy --origin`); return; }
   if (!host || !Number.isInteger(port)) { refuse('brak celu'); return; }
   if (!allowed(host, port)) { refuse('cel spoza listy --allow'); return; }
 

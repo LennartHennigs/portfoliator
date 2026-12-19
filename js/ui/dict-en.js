@@ -1033,6 +1033,9 @@ export const EN_DICT = {
 
   // Raw ROM card images (js/ui/cardimage.js).
   'Karta {0} KB — rozszerzenie ROM ({1}), bez systemu plików': 'Card {0} KB — ROM extension ({1}), no file system',
+  'plik ma {0} B, na karcie jest wolnych {1} B.': 'the file is {0} bytes, the card has {1} bytes free.',
+  'Plik za duży': 'File too large',
+  'Plik {0} ma {1} B - to nie jest obraz karty (najwyżej {2} MB).': 'The file {0} is {1} bytes - that is not a card image (at most {2} MB).',
   'Obraz dopełniony': 'Image padded',
   'Plik {0} ma {1} B, mniej niż karta. Reszta karty do {2} KB jest wypełniona bajtami FFh, tak jak niezapisane miejsce w EPROM-ie.':
     'The file {0} is {1} bytes, less than a card. The rest of the card, up to {2} KB, is filled with FFh bytes, the way unprogrammed space reads in an EPROM.',
