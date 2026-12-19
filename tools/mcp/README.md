@@ -22,6 +22,8 @@ claude mcp add portfoliator -- node "$PWD/server.mjs"   # a new session then lis
 | `pofo_card` | List, read, put, delete files on the card in `A:` and set their attributes (`pofo_dump card` saves the whole image). Changes show up in the ROM at once. |
 | `pofo_dump` | Write RAM, the system ROM or the card to `tmp/` (gitignored) with size and SHA-1. |
 | `pofo_snapshot`, `pofo_restore` | Save and restore the whole machine state by name. |
+| `pofo_lcd` | Screenshot of the emulated 240x64 LCD as a PNG image (`scale` 1-8, default 4). |
+| `pofo_view` | Start a localhost page (127.0.0.1, random port, secret token in the URL) with the LCD picture and the text screen in a modal, a connection light (green: server and machine answer, amber: no machine booted, red and greyed out: the server is gone) and a link to `/transcript` (the screens that showed new content, newest first). It opens in the browser (macOS `open`; `open: false` only returns the URL). The page only watches by default; its **Interactive** switch lets emulated time run in real time and sends your keys (browser key codes, Ctrl-], Atari = Backquote, Fn = F1) to the Portfolio. |
 
 Not included: the parallel interface (`HPC101`) is not attached, so the ROM's file-transfer server ("Waiting for connection")
 cannot be reached from here.
@@ -41,6 +43,7 @@ Its default export is called once, before the server connects, with:
 | `getCtx()` | the current `{ machine, cpu, ...}` or `null` |
 | `beforeReset` | push a function `(machine, cpu)`: `pofo_boot` runs it after the card is inserted and before the reset, for example to attach an expansion card |
 | `afterBoot` | push a function `(ctx)`: runs once the machine is at the DOS prompt; a plugin can keep its own state on `ctx` |
+| `viewStatus` | push a function `(ctx)` returning `{ status?: string, lights?: [{ state: 'ok' \| 'bad' \| 'none', text }] }`: `pofo_view` shows the text next to the connection light and each light after it (for example an expansion card's link state) |
 
 ```js
 // plugin.mjs: a tool that reports how often the machine was booted

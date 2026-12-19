@@ -11,6 +11,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import * as H from '../pofo-headless.mjs';
 import { runKeys, knownKey } from './keys.mjs';
+import { lcdPng, startViewer } from './lcd-view.mjs';
 import { setLanguage } from '../../js/ui/i18n.js';
 
 // fat12 errors go through t(); i18n wants a DOM, so give it an empty one and ask for English.
@@ -50,6 +51,13 @@ const server = new McpServer({ name: 'portfoliator', version: '0.2.0' });
 
 // Plugin hooks (see README.md): functions run by pofo_boot, between H.boot() and machine.reset() and after ctx is set.
 const beforeReset = [], afterBoot = [];
+// viewStatus: push a function (ctx) -> { status?: string, lights?: [{ state: 'ok'|'bad'|'none', text }] }; pofo_view shows it.
+const viewStatus = [];
+const viewExtra = (c) => {
+  const status = [], lights = [];
+  for (const f of viewStatus) try { const r = f(c) || {}; if (r.status) status.push(r.status); lights.push(...(r.lights || [])); } catch { /* a plugin's status must not break the page */ }
+  return { status: status.join(' \u00b7 '), lights };
+};
 
 server.tool('pofo_boot', 'Boot the real Portfolio ROM to the DIP-DOS prompt (under a second). card = path to a 128 KB FAT12 card image for A: (default: none). Snapshot "boot" is saved automatically: pofo_restore it instead of rebooting.',
   { card: z.string().optional(), writable: z.boolean().default(true).describe('card in A: accepts writes'), view },
@@ -157,11 +165,19 @@ server.tool('pofo_snapshot', 'Save the whole machine state in memory under a nam
 server.tool('pofo_restore', 'Restore a state saved with pofo_snapshot.', { name: z.string(), view },
   async ({ name, view: v }) => { const e = need(); if (e) return e; const s = snapshots.get(name); if (!s) return fail(`no snapshot ${name}: ${[...snapshots.keys()].join(', ') || 'none saved'}`); ctx.machine.restore(s); return text(screen(v)); });
 
+server.tool('pofo_lcd', 'Screenshot of the emulated 240x64 LCD as a PNG image (what the glass shows right now). scale = pixel size, default 4.',
+  { scale: z.number().int().min(1).max(8).default(4) },
+  async ({ scale }) => { const e = need(); if (e) return e; return { content: [{ type: 'image', data: lcdPng(ctx.machine, scale).toString('base64'), mimeType: 'image/png' }] }; });
+
+server.tool('pofo_view', 'Start a localhost page that shows the emulated screen (LCD picture plus the text, in a modal, with a connection light and a link to a transcript of the screens) and open it in the browser (macOS `open`). By default the page only watches: the emulator moves only when a tool runs it. Its Interactive switch lets emulated time run in real time and sends your keys to the Portfolio; switched off it is read-only again. The URL carries a secret token. open=false only returns the URL.',
+  { open: z.boolean().default(true) },
+  async ({ open }) => text(`screen viewer: ${await startViewer(() => ctx, open, viewExtra)}`));
+
 // Optional plugin: POFO_MCP_PLUGIN=/abs/path/plugin.mjs, default export (api) => void. Trusted code, like the command line.
 if (process.env.POFO_MCP_PLUGIN) {
   try {
     const plugin = await import(pathToFileURL(path.resolve(process.env.POFO_MCP_PLUGIN)).href);
-    await plugin.default({ server, z, H, text, fail, need, hex, int, getCtx: () => ctx, beforeReset, afterBoot });
+    await plugin.default({ server, z, H, text, fail, need, hex, int, getCtx: () => ctx, beforeReset, afterBoot, viewStatus });
   } catch (err) { console.error(`pofo MCP: plugin ${process.env.POFO_MCP_PLUGIN} failed: ${err.message}`); process.exit(1); }
 }
 
