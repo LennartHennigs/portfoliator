@@ -215,6 +215,7 @@ js/ui/recorder.js       video recording of the screen, with or without the case
 js/ui/dict-en.js        dictionary: Polish source text -> English
 tools/ws-tcp-proxy.mjs  WebSocket→TCP bridge for the virtual modem
 tools/pofo-headless.mjs the emulator core driven from Node, with no browser
+tools/mcp/              MCP server: lets an LLM client drive the headless emulator (see tools/mcp/README.md)
 tools/run-tests.mjs     test suite runner
 tools/i18n-check.mjs    completeness check for the translation dictionary
 tools/tests/            test suites (CPU, LCD, inspector, interface, serial port, power)

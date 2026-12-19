@@ -1,0 +1,10 @@
+{
+  "name": "portfoliator-mcp",
+  "private": true,
+  "type": "module",
+  "description": "MCP server that drives Portfoliator's headless emulator (the real Portfolio ROM)",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.12.1",
+    "zod": "3.25.28"
+  }
+}

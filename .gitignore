@@ -22,3 +22,6 @@
 # Obrazy EPROM i pliki, z których powstały (programy Portfolio innych autorów,
 # program konwertera z Atari ST) - wzorzec dla tools/tests/eprom.mjs, poza repo.
 /epr/
+
+# MCP server: dependencies and dumps.
+/tools/mcp/node_modules/
