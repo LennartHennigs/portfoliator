@@ -27,3 +27,28 @@ Not included: the parallel interface (`HPC101`) is not attached, so the ROM's fi
 cannot be reached from here.
 
 Dumps of the ROM stay local: do not commit anything from `pofo_dump rom`.
+
+## Plugins
+
+`POFO_MCP_PLUGIN=/abs/path/plugin.mjs` loads one extra module at start-up. It is trusted code, like the command line that starts the server.
+Its default export is called once, before the server connects, with:
+
+| Field | What |
+| --- | --- |
+| `server`, `z` | the `McpServer` (add tools with `server.tool(...)`) and zod |
+| `H` | `tools/pofo-headless.mjs` |
+| `text`, `fail`, `need`, `hex`, `int` | the helpers the built-in tools use (`need()` returns an error result until `pofo_boot` has run) |
+| `getCtx()` | the current `{ machine, cpu, ...}` or `null` |
+| `beforeReset` | push a function `(machine, cpu)`: `pofo_boot` runs it after the card is inserted and before the reset, for example to attach an expansion card |
+| `afterBoot` | push a function `(ctx)`: runs once the machine is at the DOS prompt; a plugin can keep its own state on `ctx` |
+
+```js
+// plugin.mjs: a tool that reports how often the machine was booted
+export default ({ server, text, afterBoot }) => {
+  let boots = 0;
+  afterBoot.push(() => boots++);
+  server.tool('boots', 'How many times pofo_boot ran.', {}, async () => text(String(boots)));
+};
+```
+
+A plugin that throws while loading stops the server with a message on stderr.

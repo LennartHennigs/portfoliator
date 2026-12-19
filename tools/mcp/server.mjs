@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -48,6 +48,9 @@ const mem = (addr, n) => Array.from({ length: n }, (_, i) => ctx.machine.read8((
 const int = (lo, hi) => z.number().int().min(lo).max(hi);
 const server = new McpServer({ name: 'portfoliator', version: '0.2.0' });
 
+// Plugin hooks (see README.md): functions run by pofo_boot, between H.boot() and machine.reset() and after ctx is set.
+const beforeReset = [], afterBoot = [];
+
 server.tool('pofo_boot', 'Boot the real Portfolio ROM to the DIP-DOS prompt (under a second). card = path to a 128 KB FAT12 card image for A: (default: none). Snapshot "boot" is saved automatically: pofo_restore it instead of rebooting.',
   { card: z.string().optional(), writable: z.boolean().default(true).describe('card in A: accepts writes'), view },
   async ({ card, writable, view: v }) => {
@@ -55,8 +58,10 @@ server.tool('pofo_boot', 'Boot the real Portfolio ROM to the DIP-DOS prompt (und
     if (card && !fs.existsSync(card)) return fail(`no card image ${card}`);
     const { machine, cpu } = H.boot();
     if (card) H.insertCard(machine, card, writable);
+    for (const f of beforeReset) f(machine, cpu);   // e.g. attach an expansion card: it must be there before the reset
     machine.reset(); cpu.reset(); H.bootToPrompt(machine, cpu);
     ctx = { machine, cpu }; lastScreen = []; snapshots.set('boot', machine.snapshot());
+    for (const f of afterBoot) f(ctx);
     return text(screen(v)); });
 
 server.tool('pofo_screen', 'Current 80x25 text screen of the emulated Portfolio (the LCD shows a 40x8 window of it).', { view },
@@ -151,5 +156,13 @@ server.tool('pofo_snapshot', 'Save the whole machine state in memory under a nam
 
 server.tool('pofo_restore', 'Restore a state saved with pofo_snapshot.', { name: z.string(), view },
   async ({ name, view: v }) => { const e = need(); if (e) return e; const s = snapshots.get(name); if (!s) return fail(`no snapshot ${name}: ${[...snapshots.keys()].join(', ') || 'none saved'}`); ctx.machine.restore(s); return text(screen(v)); });
+
+// Optional plugin: POFO_MCP_PLUGIN=/abs/path/plugin.mjs, default export (api) => void. Trusted code, like the command line.
+if (process.env.POFO_MCP_PLUGIN) {
+  try {
+    const plugin = await import(pathToFileURL(path.resolve(process.env.POFO_MCP_PLUGIN)).href);
+    await plugin.default({ server, z, H, text, fail, need, hex, int, getCtx: () => ctx, beforeReset, afterBoot });
+  } catch (err) { console.error(`pofo MCP: plugin ${process.env.POFO_MCP_PLUGIN} failed: ${err.message}`); process.exit(1); }
+}
 
 await server.connect(new StdioServerTransport());

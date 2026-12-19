@@ -15,6 +15,7 @@ know its own.
   Claude Code can boot the real ROM, type and press keys, read the screen, inspect registers
   and memory, call interrupts, and read or change the card in `A:`, which makes it possible
   to automate tests of the ROM and of card images. See `tools/mcp/README.md`.
+  A plugin (`POFO_MCP_PLUGIN`) can add tools and attach an expansion card before the reset.
 
 ### Changed
 

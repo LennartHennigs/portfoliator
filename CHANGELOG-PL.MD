@@ -14,6 +14,7 @@ commita. Hash pojawia się z jednym wpisem opóźnienia, bo commit nie zna włas
   przykład Claude Code, może uruchomić prawdziwy ROM, wpisywać tekst i naciskać klawisze,
   czytać ekran, oglądać rejestry i pamięć, wywoływać przerwania oraz czytać i zmieniać kartę
   w `A:`, co pozwala automatyzować testy ROM-u i obrazów kart. Opis w `tools/mcp/README.md`.
+  Wtyczka (`POFO_MCP_PLUGIN`) może dodać narzędzia i podłączyć kartę rozszerzeń przed resetem.
 
 ### Zmienione
 
